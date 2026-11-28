@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import { BookOpen, Bookmark, ChartNoAxesColumnIncreasing, ChevronRight, Compass, Files, House, LayoutDashboard, ListRestart, Maximize, Minimize, Moon, PanelLeftClose, PanelLeftOpen, Settings, ShieldCheck, Sun, Zap } from "lucide-react";
+import { BookOpen, Bookmark, ChartNoAxesColumnIncreasing, ChevronRight, Compass, Files, House, LayoutDashboard, ListRestart, Maximize, Minimize, Moon, PanelLeftClose, PanelLeftOpen, Settings, ShieldCheck, Sun, UsersRound, Zap } from "lucide-react";
 import Link from "next/link";
 import { createContext, useContext, useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
@@ -19,6 +19,7 @@ const adminLinks = [
   { href: "/admin/imports", label: "PDF imports", icon: Files },
   { href: "/admin/settings", label: "Settings", icon: Settings },
 ];
+const accessLink = { href: "/admin/access", label: "Manage access", icon: UsersRound };
 
 const TestFocusContext = createContext({ focused: false, toggle: () => {} });
 
@@ -29,12 +30,18 @@ export function TestFocusButton() {
   </Button>;
 }
 
-export function Shell({ children, admin = false, privateAdmin = false }: { children: React.ReactNode; admin?: boolean; privateAdmin?: boolean }) {
+export function Shell({ children, admin = false, privateAdmin = false, owner = false, accountControls }: {
+  children: React.ReactNode;
+  admin?: boolean;
+  privateAdmin?: boolean;
+  owner?: boolean;
+  accountControls?: React.ReactNode;
+}) {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
   const [focusPath, setFocusPath] = useState<string | null>(null);
   const focused = focusPath === pathname;
-  const links = admin ? adminLinks : studyLinks;
+  const links = admin ? (owner ? [...adminLinks, accessLink] : adminLinks) : studyLinks;
   useEffect(() => {
     try { setCollapsed(localStorage.getItem("atlas-sidebar") === "collapsed"); } catch {}
   }, []);
@@ -84,7 +91,10 @@ export function Shell({ children, admin = false, privateAdmin = false }: { child
           aria-controls="workspace-sidebar" aria-expanded={!collapsed} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}>{collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}</Button>
         <div className="topbar-inner">
           <div className="breadcrumb"><span>{admin ? "Admin" : "Study workspace"}</span><ChevronRight size={14} /><strong>{active?.label ?? "Question"}</strong></div>
-          <Button type="button" variant="outline" size="icon" onClick={toggleTheme} aria-label="Toggle black and white theme"><Sun className="sun-icon" /><Moon className="moon-icon" /></Button>
+          <div className="flex items-center gap-2">
+            {accountControls}
+            <Button type="button" variant="outline" size="icon" onClick={toggleTheme} aria-label="Toggle black and white theme"><Sun className="sun-icon" /><Moon className="moon-icon" /></Button>
+          </div>
         </div>
       </header>
       <main id="content" tabIndex={-1} className="workspace">{children}</main>

@@ -1,8 +1,10 @@
+import { requireAdmin } from "@/modules/editorial-auth";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { QuestionEntryForm } from "@/components/question-entry-forms";
 
 export default async function DataEntry({ searchParams }: { searchParams: Promise<{ mode?: string }> }) {
+  await requireAdmin();
   const { mode } = await searchParams;
   const manual = mode === "manual";
   return <>

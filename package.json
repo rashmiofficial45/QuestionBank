@@ -10,6 +10,7 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
+    "admin:owner": "tsx scripts/create-editorial-owner.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {

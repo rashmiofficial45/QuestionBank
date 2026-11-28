@@ -1,0 +1,118 @@
+name: study-atlas
+
+x-web: &web
+  image: study-atlas-web:production
+  command: ["node", "node_modules/next/dist/bin/next", "start", "--hostname", "0.0.0.0"]
+  restart: unless-stopped
+  user: "1000:1000"
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  mem_limit: 768m
+  cpus: 0.75
+  volumes:
+    - source_files:/data
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+    interval: 30s
+    timeout: 5s
+    retries: 4
+    start_period: 15s
+
+x-app-env: &app-env
+  DATABASE_URL: ${COMPOSE_DATABASE_URL:?Set the private database connection string}
+  STORAGE_DIR: /data
+  NEXT_TELEMETRY_DISABLED: "1"
+
+services:
+  database:
+    image: postgres:18
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: 1
+    shm_size: 256m
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=40"]
+    environment:
+      POSTGRES_DB: question_bank
+      POSTGRES_USER: question_bank
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a private database password}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "question_bank", "-d", "question_bank"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    networks: [private]
+
+  migrate:
+    image: study-atlas-web:production
+    build:
+      context: ..
+    command: ["pnpm", "db:migrate"]
+    environment: *app-env
+    networks: [private]
+    depends_on:
+      database:
+        condition: service_healthy
+
+  student:
+    <<: *web
+    environment:
+      <<: *app-env
+      ENABLE_PRIVATE_ADMIN: "0"
+      STUDY_COOKIE_SECURE: ${STUDY_COOKIE_SECURE:-0}
+    ports:
+      - "127.0.0.1:${STUDENT_PORT:-3100}:3000"
+    volumes:
+      - source_files:/data:ro
+    networks: [private, frontend]
+
+  admin:
+    <<: *web
+    environment:
+      <<: *app-env
+      ENABLE_PRIVATE_ADMIN: "1"
+      STUDY_COOKIE_SECURE: ${STUDY_COOKIE_SECURE:-0}
+    ports:
+      - "127.0.0.1:${ADMIN_PORT:-3200}:3000"
+    networks: [private, frontend]
+
+  worker:
+    image: study-atlas-worker:production
+    build:
+      context: ../worker
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 3m
+    cpus: 0.8
+    mem_limit: 1g
+    environment:
+      <<: *app-env
+      OMP_THREAD_LIMIT: "1"
+      OPENBLAS_NUM_THREADS: "1"
+    volumes:
+      - source_files:/data
+    networks: [private]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, shutil, psycopg; assert shutil.which('tesseract'); psycopg.connect(os.environ['DATABASE_URL'], connect_timeout=3).close()"]
+      interval: 1m
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+networks:
+  private:
+    internal: true
+  frontend:
+
+volumes:
+  postgres_data:
+  source_files:

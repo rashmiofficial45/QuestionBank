@@ -1,9 +1,32 @@
 import { sql } from "drizzle-orm";
-import { index, integer, jsonb, pgTable, text, timestamp, unique, uniqueIndex, primaryKey, uuid, boolean } from "drizzle-orm/pg-core";
+import { check, index, integer, jsonb, pgTable, text, timestamp, unique, uniqueIndex, primaryKey, uuid, boolean } from "drizzle-orm/pg-core";
 import type { ChoiceSelection } from "../lib/choice-selection";
 import type { Content } from "../lib/content";
 
 const created = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+
+export const editorialAccounts = pgTable("editorial_accounts", {
+  id: uuid().primaryKey().defaultRandom(),
+  username: text().notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  role: text().$type<"owner" | "admin">().notNull(),
+  createdAt: created(),
+}, (table) => [
+  check("editorial_account_role", sql`${table.role} in ('owner', 'admin')`),
+  uniqueIndex("one_editorial_owner").on(table.role).where(sql`${table.role} = 'owner'`),
+]);
+
+export const editorialSessions = pgTable("editorial_sessions", {
+  tokenHash: text("token_hash").primaryKey(),
+  accountId: uuid("account_id").notNull().references(() => editorialAccounts.id, { onDelete: "cascade" }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+}, (table) => [index("editorial_session_account_idx").on(table.accountId)]);
+
+export const editorialLoginLimit = pgTable("editorial_login_limit", {
+  id: integer().primaryKey(),
+  attempted: integer().notNull(),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+});
 
 export const imports = pgTable("paper_imports", {
   id: uuid().primaryKey().defaultRandom(),

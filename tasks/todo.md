@@ -87,7 +87,7 @@ Known limits
 ## 5. Release readiness
 
 - [x] Verify a local backup and restore, benchmark search and extraction, and compare table snapshots at desktop and phone widths.
-- [ ] Run Docker Compose and verify the import and persistence checks on a Docker host. Deferred at the user's request.
+- [x] Run Docker Compose on the Oracle ARM64 host. Verify live OCR, database and upload persistence, and backup restoration into an isolated stack.
 - [x] Check public-mode access controls and audit Node.js and Python runtime dependencies.
 - [x] Verify keyboard accessibility and automated contrast checks, and compare selected advanced-format screenshots in Chrome on macOS.
 - [ ] Extend browser visual and accessibility coverage beyond the locally tested screens and run an independent security review.

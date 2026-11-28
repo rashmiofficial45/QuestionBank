@@ -6,10 +6,11 @@ import { importActivity, versionHistory } from "@/modules/imports";
 
 const dateFormat = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
 
-export async function EditorialHistory({ importId, draft, stale }: {
+export async function EditorialHistory({ importId, draft, stale, pdf = false }: {
   importId: string;
   draft?: { id: string; generation: number; number: number; published: string | null; archivedAt: Date | null };
   stale: boolean;
+  pdf?: boolean;
 }) {
   const [events, versions] = await Promise.all([importActivity(importId), draft?.published ? versionHistory(draft.published) : []]);
   return <>
@@ -21,11 +22,11 @@ export async function EditorialHistory({ importId, draft, stale }: {
       </form>}
       {!versions.length && <p className="empty">Published versions will appear here.</p>}
       {draft && versions.length > 0 && <>
-        <div className="form-actions">
+        {!pdf && <div className="form-actions">
           <form action={setArchived.bind(null, importId, draft.id, !draft.archivedAt)}>
             <Button type="submit" variant="outline">{draft.archivedAt ? "Return to question bank" : "Archive question"}</Button>
           </form>
-        </div>
+        </div>}
         <Table className="mt-3" aria-label="Published revisions">
           <TableHeader><TableRow><TableHead>Revision</TableHead><TableHead>Classification</TableHead><TableHead>Published</TableHead><TableHead>Actions</TableHead></TableRow></TableHeader>
           <TableBody>{versions.map((version) => <TableRow key={version.revision}>

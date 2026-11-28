@@ -1,0 +1,77 @@
+{
+	admin off
+	default_sni 130.210.70.114
+}
+
+(student_routes) {
+	@editor path /admin /admin/* /api/v1/admin /api/v1/admin/*
+	respond @editor 404
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+}
+
+(public_ip_tls) {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			profile shortlived
+			disable_tlsalpn_challenge
+		}
+	}
+}
+
+http://127.0.0.1:8080 {
+	bind 127.0.0.1
+	import student_routes
+	reverse_proxy 127.0.0.1:3100 {
+		transport http {
+			dial_timeout 5s
+			response_header_timeout 60s
+		}
+	}
+}
+
+https://130.210.70.114 {
+	import public_ip_tls
+	import student_routes
+	reverse_proxy 127.0.0.1:3100 {
+		header_down Set-Cookie "^(question_bank_profile=.*)$" "$1; Secure"
+		transport http {
+			dial_timeout 5s
+			response_header_timeout 60s
+		}
+	}
+}
+
+https://130.210.70.114:8443 {
+	import public_ip_tls
+	route {
+		header {
+			-Server
+			Cache-Control "private, no-store"
+			X-Content-Type-Options nosniff
+			Referrer-Policy same-origin
+		}
+		basic_auth bcrypt "Study Atlas Admin" {
+			import /etc/caddy/study-atlas-admin-users
+		}
+		@crossOriginPost {
+			method POST
+			not header Origin https://130.210.70.114:8443
+		}
+		respond @crossOriginPost 403
+		reverse_proxy 127.0.0.1:3200 {
+			header_up Host 127.0.0.1:3200
+			header_up X-Forwarded-Host 130.210.70.114:8443
+			header_up -Authorization
+			header_down Set-Cookie "^(question_bank_profile=.*)$" "$1; Secure"
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 60s
+			}
+		}
+	}
+}

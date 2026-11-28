@@ -1,3 +1,4 @@
+import { requireAdmin } from "@/modules/editorial-auth";
 import { BookOpenCheck, FileStack, FileUp, LayoutDashboard, ListChecks } from "lucide-react";
 import Link from "next/link";
 import { isNull } from "drizzle-orm";
@@ -11,6 +12,7 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Admin overview" };
 
 export default async function AdminOverview() {
+  await requireAdmin();
   const [papers, total, draftCount, published] = await Promise.all([recentImports(), db.$count(imports), db.$count(drafts), db.$count(questions, isNull(questions.archivedAt))]);
   return <>
     <div className="admin-head"><div className="page-heading"><span className="tile-icon"><LayoutDashboard size={21} /></span><h1>Editorial overview</h1><p>Import PDFs and manage publication to the question bank.</p></div><Button asChild><Link href="/admin/imports/new"><FileUp size={16} />New import</Link></Button></div>

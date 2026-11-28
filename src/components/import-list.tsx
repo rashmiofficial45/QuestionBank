@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import type { imports } from "@/database/schema";
 
 export function ImportStatus({ value }: { value: string }) {
-  const text = { queued: "Queued", processing: "Processing", ready: "Drafts ready", failed: "Failed" }[value] ?? value;
+  const text = { queued: "Queued", processing: "Processing", ready: "Drafts ready", failed: "Failed", deleted: "Draft deleted" }[value] ?? value;
   return <Badge className="import-status" data-status={value} variant="outline"><span aria-hidden="true" />{text}</Badge>;
 }
 

@@ -29,9 +29,21 @@ set +a
 
 Visit [the student workspace](http://127.0.0.1:3000/) or [PDF imports](http://127.0.0.1:3000/admin/imports). Drop one PDF in **Questions PDF** and one in **Answers PDF**. The second PDF can contain a standalone key, a key followed by numbered explanations, or answers and explanations grouped by question. The worker matches answers by number and keeps images of the original explanations when present. Open **Review** for a read-only source comparison, **Edit** to save a draft, or **Publish** to send eligible questions to the student bank. Detailed explanations open after grading and are available in submitted test reviews. Attempts and bookmarks are associated with a browser cookie.
 
+## Editorial accounts
+
+After migrating a fresh database, create its one owner from the machine that has database access. Pass a password of 16–128 characters on standard input. For a local preview, this example generates a password and saves it in an ignored, owner-only file.
+
+```sh
+mkdir -p .local
+(umask 077; set -C; openssl rand -hex 24 > .local/editorial-owner-password)
+pnpm admin:owner owner < .local/editorial-owner-password
+```
+
+Sign in at [the local admin page](http://127.0.0.1:3000/admin), then open **Manage access** to create or revoke admin accounts. Admins have the same editorial tools as the owner. Revoking an account ends all of its sessions and preserves its editorial work.
+
 ## Deployment boundary
 
-The admin console is unauthenticated. Keep **all** admin pages, administrative actions, and source PDF access on loopback or behind a network boundary that restricts access to authorized administrators. Run the public-facing app with `ENABLE_PRIVATE_ADMIN=0`. Set `STUDY_COOKIE_SECURE=1` for HTTPS deployments. The application host check supplements loopback binding and is unsuitable as a public access control. An anonymous browser identifier stores progress and provides no authentication.
+Keep the admin app bound to loopback and use HTTPS at the reverse proxy. Editorial routes, mutations, and original PDFs require a valid editorial session. Run the public-facing student app with `ENABLE_PRIVATE_ADMIN=0`. Set `STUDY_COOKIE_SECURE=1` for student cookies on HTTPS deployments. The student browser identifier stores progress and provides no authentication.
 
 For Docker Compose, set `POSTGRES_PASSWORD` and `COMPOSE_DATABASE_URL` in `.env`. Use the `database` hostname and URI-encode the database password in the URL, for example `postgresql://question_bank:YOUR_ENCODED_PASSWORD@database:5432/question_bank`. Then run `docker compose up --build`. Compose binds the website to host loopback and runs migrations before starting the web and worker processes.
 
@@ -86,7 +98,7 @@ The draft editor supports adding, moving, and removing blocks, including text st
 
 Edit a published question to prepare a draft revision. Publishing creates an immutable version and updates the student bank. Previous versions keep their original answers and options, including for someone already taking a test. Editors can reorder or add options, edit the classification, publish selected questions, archive or unarchive a published question, and restore a previous version to a draft. Import history includes changes and failed uploads can be retried from their stored PDFs.
 
-Run editorial browser tests against a separate database and worker. Set `EDITORIAL_TEST_DATABASE=1`, `PREVIEW_URL` to that server, and the fixture directory variables above. Run `pnpm test:e2e tests/e2e/editorial.spec.ts`.
+Run editorial browser tests against a separate database and worker. Set `EDITORIAL_TEST_DATABASE=1`, `PREVIEW_URL` to that server, and the fixture directory variables above. For tests that start signed in, set `EDITORIAL_STORAGE_STATE` to a Playwright storage-state file saved after signing in as the test owner. The role lifecycle test signs in directly and reads its test password from `EDITORIAL_OWNER_TEST_PASSWORD_FILE`. Run it with `pnpm test:e2e tests/e2e/editorial-access.spec.ts`.
 
 PostgreSQL holds the import queue, draft and original JSON content, published snapshots, attempts, and bookmarks. Full-text and trigram indexes support question search. Source PDFs and crop images use local persistent storage outside the checked-in workspace content. Review the [task checklist](tasks/todo.md) for subsequent milestones.
 

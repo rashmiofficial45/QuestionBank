@@ -4,11 +4,12 @@ import { polityDetailedPaper } from "./detailed-fixture";
 
 const capture = process.env.PREVIEW_SCREENSHOT_DIR;
 const scanFixture = process.env.SCAN_FIXTURE_DIR;
+const polityTitle = process.env.POLITY_IMPORT_TITLE ?? "Polity PT-01";
 
 test("renders interactive cards in both themes, including structured tables and practice history", async ({ page }) => {
-  await page.goto("/questions");
+  await page.goto(`/questions?${new URLSearchParams({ source: polityTitle })}`);
   await expect(page.getByRole("heading", { name: "Question bank" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Bookmark question 1" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Bookmark question 1", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Collapse sidebar" }).click();
   await expect(page.locator(".sidebar")).toBeHidden();
   await page.reload();
@@ -23,6 +24,7 @@ test("renders interactive cards in both themes, including structured tables and 
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(0, 0, 0)");
   if (capture) await page.screenshot({ path: join(capture, "questions-black.png") });
 
+  await page.getByLabel("Paper", { exact: true }).selectOption(polityTitle);
   await page.getByLabel("Question format").selectOption("table");
   await page.getByRole("button", { name: "Search", exact: true }).click();
   const first = page.getByRole("article").filter({ has: page.getByRole("link", { name: "Question 6", exact: true }) });
@@ -30,7 +32,7 @@ test("renders interactive cards in both themes, including structured tables and 
   await expect(first.getByRole("cell", { name: "House Committee", exact: true })).toBeVisible();
   if (capture) await page.screenshot({ path: join(capture, "structured-tables.png") });
 
-  await page.goto("/questions?subject=Polity&format=statements&q=Fundamental");
+  await page.goto(`/questions?${new URLSearchParams({ source: polityTitle, subject: "Polity", format: "statements", q: "Fundamental" })}`);
   const statementCard = page.getByRole("article").filter({ has: page.getByRole("link", { name: "Question 9", exact: true }) });
   const statements = statementCard.getByRole("list", { name: "Statements" });
   await expect(statements.getByRole("listitem")).toHaveCount(4);
@@ -38,7 +40,7 @@ test("renders interactive cards in both themes, including structured tables and 
   await expect(statementCard.getByText(/How many of the above provisions/)).toBeVisible();
   if (capture) await page.screenshot({ path: join(capture, "statement-questions.png") });
 
-  await page.goto("/questions?q=sea");
+  await page.goto(`/questions?${new URLSearchParams({ source: polityTitle, q: "sea" })}`);
   await expect(page.locator("mark").filter({ hasText: /^Sea$/ }).first()).toBeVisible();
   const bank = page.getByRole("article").filter({ has: page.getByRole("link", { name: "Question 1", exact: true }) });
   await bank.locator('button[name="option"][value="a"]').click();
@@ -48,7 +50,7 @@ test("renders interactive cards in both themes, including structured tables and 
   await expect(bank.getByText("Explanation", { exact: true })).toHaveCount(0);
   if (capture) await page.screenshot({ path: join(capture, "answer-feedback.png") });
 
-  await page.goto("/questions?subject=Polity");
+  await page.goto(`/questions?${new URLSearchParams({ source: polityTitle, subject: "Polity" })}`);
   const pagination = page.getByRole("navigation", { name: "Question pages" });
   await pagination.getByRole("link", { name: "Page 2" }).click();
   await expect(pagination.getByRole("link", { name: "Page 2" })).toHaveAttribute("aria-current", "page");
@@ -56,6 +58,10 @@ test("renders interactive cards in both themes, including structured tables and 
   await expect(page.getByRole("link", { name: "Question 9", exact: true })).toBeVisible();
 
   await page.getByRole("link", { name: "Practice", exact: true }).click();
+  await expect(page).toHaveURL(/\/practice$/);
+  const paper = page.getByLabel("Paper", { exact: true });
+  await paper.selectOption(polityTitle);
+  await expect(paper).toHaveValue(polityTitle);
   await page.getByRole("button", { name: "Start test" }).click();
   await expect(page.getByRole("heading", { name: "Question 1 of 50" })).toBeVisible();
   await page.getByRole("button", { name: "Maximize test" }).click();
@@ -153,7 +159,8 @@ test("renders interactive cards in both themes, including structured tables and 
   const reviewUrl = page.url();
   await page.getByRole("link", { name: "Exit test" }).click();
   const scores = page.getByRole("table", { name: "Recent test scores" });
-  await expect(scores.getByRole("row").nth(1)).toContainText(/Polity PT-01.*-0\.67.*100.*49.*0%/);
+  await expect(scores.getByRole("row").nth(1)).toContainText(polityTitle);
+  await expect(scores.getByRole("row").nth(1)).toContainText(/-0\.67.*100.*49.*0%/);
   await page.goBack();
   await expect(page).toHaveURL(/\/practice$/);
   await expect(scores).toBeVisible();
@@ -195,7 +202,9 @@ test("uploads scanned PDFs and stages their editable table behind OCR review", a
   test.skip(!scanFixture, "Set SCAN_FIXTURE_DIR to the raster-only paper and key directory.");
   await page.goto("/admin/imports");
   await expect(page.getByRole("heading", { name: "Import history" })).toBeVisible();
-  const title = "Scanned table sample";
+  const title = process.env.EDITORIAL_TEST_DATABASE === "1"
+    ? `Scanned table sample ${Date.now()}`
+    : "Scanned table sample";
   const existing = page.locator(".import-row").filter({ has: page.getByText(title, { exact: true }) });
   if (await existing.count()) {
     await existing.first().click();
@@ -215,7 +224,10 @@ test("uploads scanned PDFs and stages their editable table behind OCR review", a
   const table = page.getByRole("table", { name: "Question table from page 1" });
   await expect(table.getByRole("cell", { name: "Makes laws" })).toBeVisible();
   await expect(table.getByRole("cell", { name: "Interpret laws" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Open answers PDF" })).toBeVisible();
+  const answerSource = page.getByRole("link", { name: /^Open (answers PDF|answer key)$/ });
+  await expect(answerSource).toBeVisible();
+  const answerPath = await answerSource.getAttribute("href");
+  expect((await page.request.get(new URL(answerPath!, page.url()).toString())).headers()["content-type"]).toContain("application/pdf");
   if (capture) await page.screenshot({ path: join(capture, "ocr-review.png") });
 
   await page.getByRole("link", { name: "Edit", exact: true }).click();
@@ -239,8 +251,10 @@ test("stages all rasterized Polity questions and tables for source review", asyn
   await page.goto("/admin/imports");
   await expect(page.getByRole("heading", { name: "Import history" })).toBeVisible();
   const scannedDetails = process.env.POLITY_DETAILED_RASTER_FIXTURE;
-  const title = scannedDetails ? `Polity PT-01 · Fully scanned ${Date.now()}` : "Polity PT-01 · OCR review";
-  if (scannedDetails) test.setTimeout(240_000);
+  const title = scannedDetails
+    ? (process.env.POLITY_FULL_SCAN_IMPORT_TITLE ?? `Polity PT-01 · Fully scanned ${Date.now()}`)
+    : "Polity PT-01 · OCR review";
+  if (scannedDetails) test.setTimeout(600_000);
   const existing = page.locator(".import-row").filter({ has: page.getByText(title, { exact: true }) });
   if (await existing.count()) {
     await existing.first().click();
@@ -252,7 +266,7 @@ test("stages all rasterized Polity questions and tables for source review", asyn
     await page.getByLabel("Answers PDF").setInputFiles(scannedDetails ?? join(detailedFixtureDir!, polityDetailedPaper));
     await page.getByRole("button", { name: "Upload and process" }).click();
   }
-  await expect(page.getByText("9 structured tables")).toBeVisible({ timeout: scannedDetails ? 205_000 : 55_000 });
+  await expect(page.getByText("9 structured tables")).toBeVisible({ timeout: scannedDetails ? 540_000 : 55_000 });
   await expect(page.getByText("50 extracted · 0 ready to publish · 50 flagged · 0 published")).toBeVisible();
   await expect(page.getByText("OCR verification required", { exact: true })).toBeVisible();
   if (scannedDetails) {
@@ -282,9 +296,7 @@ test("stages all rasterized Polity questions and tables for source review", asyn
     await page.getByRole("button", { name: "Save draft" }).click();
     await expect(page.getByText("Draft saved.")).toBeVisible();
     await page.getByRole("link", { name: "Publish", exact: true }).click();
-    await page.getByRole("button", { name: "Publish question 6" }).click();
-    await expect(page.getByText("1 question published to the student bank.")).toBeVisible();
-    await page.goto(`/questions?${new URLSearchParams({ source: title })}`);
-    await expect(page.getByRole("link", { name: "Question 6", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Publish 0 questions" })).toBeDisabled();
+    await expect(page.getByText("Resolve every flagged question before publishing the whole paper.")).toBeVisible();
   }
 });

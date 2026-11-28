@@ -64,6 +64,13 @@
       "when": 1795656181080,
       "tag": "0008_gray_jack_murdock",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795901731120,
+      "tag": "0009_cute_stryfe",
+      "breakpoints": true
     }
   ]
 }

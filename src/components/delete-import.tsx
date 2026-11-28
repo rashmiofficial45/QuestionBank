@@ -8,7 +8,7 @@ import { deleteImport } from "@/app/admin/actions";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 
-export function DeleteImport({ id, title }: { id: string; title: string }) {
+export function DeleteImport({ id, title, historyRetained = false }: { id: string; title: string; historyRetained?: boolean }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [pending, startDeletion] = useTransition();
@@ -41,7 +41,9 @@ export function DeleteImport({ id, title }: { id: string; title: string }) {
       <div className="grid gap-2">
         <AlertDialogTitle className="text-lg font-semibold">Delete this import?</AlertDialogTitle>
         <AlertDialogDescription className="break-words text-sm text-muted-foreground">
-          This permanently removes “{title}”, its uploaded files, and any draft questions.
+          {historyRetained
+            ? <>This permanently deletes the editable draft for “{title}”. Published versions, source material, and past attempts will be kept for history.</>
+            : <>This permanently removes “{title}”, its uploaded files, and any draft questions.</>}
         </AlertDialogDescription>
       </div>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

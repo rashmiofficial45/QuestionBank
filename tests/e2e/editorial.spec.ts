@@ -93,7 +93,7 @@ test("publishes revisions independently of active tests and keeps editorial hist
   await admin.getByRole("button", { name: "Save draft" }).click();
   await expect(admin.getByText("Draft saved.")).toBeVisible();
   await admin.goto(publish);
-  await admin.getByRole("button", { name: "Publish question 1" }).click();
+  await admin.getByRole("button", { name: "Publish 1 question", exact: true }).click();
   await expect(admin.getByText("1 question published to the student bank.")).toBeVisible();
   await page.goto("/practice");
   await expect(page.getByRole("heading", { name: "Practice test" })).toBeVisible();
@@ -113,7 +113,7 @@ test("publishes revisions independently of active tests and keeps editorial hist
   await bank.goto(`/questions/${slug}`);
   await expect(bank.getByRole("radio").first()).toHaveValue("a");
   await admin.goto(publish);
-  await admin.getByRole("button", { name: "Publish question 1" }).click();
+  await admin.getByRole("button", { name: "Publish 1 question", exact: true }).click();
   await expect(admin.getByText("1 question published to the student bank.")).toBeVisible();
   await bank.getByRole("radio").first().check();
   await bank.getByRole("button", { name: "Check answer" }).click();
@@ -141,8 +141,9 @@ test("publishes revisions independently of active tests and keeps editorial hist
   expect(publicCrop).toBeTruthy();
   expect((await bank.request.get(publicCrop!)).status()).toBe(200);
   await admin.goto(history);
-  await admin.getByRole("button", { name: "Archive question" }).click();
-  await expect(admin.getByRole("button", { name: "Return to question bank" })).toBeVisible();
+  await admin.getByRole("button", { name: "Unpublish paper" }).click();
+  await admin.getByRole("alertdialog").getByRole("button", { name: "Unpublish paper" }).click();
+  await expect(admin.getByText("Paper unpublished. The editable draft is available.")).toBeVisible();
   await expect((await bank.goto(`/questions/${slug}`))?.status()).toBe(404);
   expect((await bank.request.get(publicCrop!)).status()).toBe(404);
   expect((await page.request.get(retainedCrop!)).status()).toBe(200);
@@ -152,13 +153,14 @@ test("publishes revisions independently of active tests and keeps editorial hist
   } finally {
     await stranger.close();
   }
-  await admin.getByRole("button", { name: "Return to question bank" }).click();
-  await expect(admin.getByRole("button", { name: "Archive question" })).toBeVisible();
+  await admin.goto(publish);
+  await admin.getByRole("button", { name: "Publish 1 question", exact: true }).click();
+  await expect(admin.getByRole("button", { name: "Unpublish paper" })).toBeVisible();
   await bank.goto(`/questions/${slug}`);
-  await expect(bank.getByRole("radio").first()).toHaveValue("b");
+  await expect(bank.getByRole("radio").first()).toHaveValue("a");
 });
 
-test("publishes only the selected questions from a validated import", async ({ page }) => {
+test("publishes a 50-question PDF paper as a whole", async ({ page }) => {
   const fixture = process.env.POLITY_FIXTURE_DIR;
   test.skip(!fixture || process.env.EDITORIAL_TEST_DATABASE !== "1", "Use a dedicated editorial test database with the Polity fixtures.");
   await page.goto("/admin/imports/new");
@@ -170,14 +172,19 @@ test("publishes only the selected questions from a validated import", async ({ p
   await expect(page.getByText(/50 ready to publish/)).toBeVisible({ timeout: 35_000 });
   const id = page.url().split("/").at(-1);
   await page.getByRole("link", { name: "Publish", exact: true }).click();
-  await page.getByRole("checkbox", { name: "Question 1", exact: true }).check();
-  await page.getByRole("checkbox", { name: "Question 6", exact: true }).check();
-  await page.getByRole("button", { name: "Publish selected" }).click();
-  await expect(page.getByText("2 questions published to the student bank.")).toBeVisible();
-  await expect(page.getByText(/48 ready to publish.*2 published/)).toBeVisible();
-  expect((await page.goto(`/questions/${id}-2`))?.status()).toBe(404);
+  await expect(page.getByRole("button", { name: "Publish selected" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Publish 50 questions" }).click();
+  await expect(page.getByText("50 questions published to the student bank.")).toBeVisible();
+  await expect(page.getByText(/0 ready to publish.*50 published/)).toBeVisible();
+  expect((await page.goto(`/questions/${id}-2`))?.status()).toBe(200);
   await page.goto(`/questions/${id}-6`);
   await expect(page.getByRole("table")).toBeVisible();
+  await page.goto(`/admin/imports/${id}?mode=history`);
+  await page.getByRole("button", { name: "Unpublish paper" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("Remove 50 questions");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Unpublish paper" }).click();
+  await expect(page.getByText("Paper unpublished. The editable draft is available.")).toBeVisible();
+  expect((await page.goto(`/questions/${id}-50`))?.status()).toBe(404);
 });
 
 test("requeues a failed import and records the retry", async ({ page }) => {
@@ -229,7 +236,7 @@ test("publishes and grades a multiple-answer question in the bank and a timed te
   await admin.getByRole("button", { name: "Save draft" }).click();
   await expect(admin.getByText("Draft saved.")).toBeVisible();
   await admin.goto(`${imported}?mode=publish&q=1`);
-  await admin.getByRole("button", { name: "Publish question 1" }).click();
+  await admin.getByRole("button", { name: "Publish 1 question", exact: true }).click();
   await expect(admin.getByText("1 question published to the student bank.")).toBeVisible();
 
   await page.goto(`/questions?${new URLSearchParams({ format: "multiple_choice", source: title })}`);
@@ -348,7 +355,7 @@ test("imports statement blocks and keeps single-choice grading after editorial e
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect(page.getByText("Draft saved.")).toBeVisible();
   await page.goto(`${imported}?mode=publish&q=1`);
-  await page.getByRole("button", { name: "Publish question 1" }).click();
+  await page.getByRole("button", { name: "Publish 1 question", exact: true }).click();
   await expect(page.getByText("1 question published to the student bank.")).toBeVisible();
 
   await page.goto(`/questions?${new URLSearchParams({ format: "statements", source: title, q: "366" })}`);
@@ -395,7 +402,7 @@ test("imports, edits, and grades an Assertion–Reason question", async ({ page 
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect(page.getByText("Draft saved.")).toBeVisible();
   await page.goto(`${imported}?mode=publish&q=1`);
-  await page.getByRole("button", { name: "Publish question 1" }).click();
+  await page.getByRole("button", { name: "Publish 1 question", exact: true }).click();
   await expect(page.getByText("1 question published to the student bank.")).toBeVisible();
 
   await page.goto(`/questions?${new URLSearchParams({ format: "assertion_reason", source: title, q: "seven" })}`);
@@ -437,18 +444,25 @@ test("publishes written answers, grades decimals, and tracks study activity", as
   await page.getByRole("button", { name: "Upload and process" }).click();
   await expect(page.getByText(/2 extracted.*2 flagged/)).toBeVisible({ timeout: 35_000 });
   const imported = page.url();
+  const reference = page.getByLabel("Reference answer");
+  async function selectWrittenFormat(format: "numeric" | "descriptive") {
+    await expect(async () => {
+      await page.getByRole("combobox", { name: "Answer interaction" }).selectOption(format);
+      await expect(reference).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 8000 });
+  }
   await page.goto(`${imported}?mode=edit&q=1`);
-  await page.getByRole("combobox", { name: "Answer interaction" }).selectOption("numeric");
+  await selectWrittenFormat("numeric");
   await page.getByRole("textbox", { name: "Question text", exact: true }).fill("6 \\times 7");
   await page.getByRole("combobox", { name: "Text block style" }).selectOption("equation");
-  await page.getByLabel("Reference answer").fill("42");
+  await reference.fill("42");
   await page.getByRole("checkbox", { name: /verified this draft/ }).check();
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect(page.getByText("Draft saved.")).toBeVisible();
 
   await page.goto(`${imported}?mode=edit&q=2`);
-  await page.getByRole("combobox", { name: "Answer interaction" }).selectOption("descriptive");
-  await page.getByLabel("Reference answer").fill("A reference answer for self-assessment.");
+  await selectWrittenFormat("descriptive");
+  await reference.fill("A reference answer for self-assessment.");
   await page.getByRole("checkbox", { name: /verified this draft/ }).check();
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect(page.getByText("Draft saved.")).toBeVisible();

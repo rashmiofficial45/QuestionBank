@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { mkdir, open, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { revalidatePath } from "next/cache";
@@ -9,10 +9,10 @@ import { z } from "zod";
 import { db } from "@/database";
 import { drafts, editorialEvents, imports, questions, questionVersions } from "@/database/schema";
 import { choiceIds } from "@/lib/choice-selection";
-import { optionSchema, publicationIssues, questionSchema } from "@/lib/content";
+import { optionSchema, questionSchema } from "@/lib/content";
 import { isWritten } from "@/lib/written-answer";
 import { isRanked } from "@/lib/ranked-answer";
-import { requireAdmin, storageRoot } from "@/modules/imports";
+import { draftPublicationIssues, isPDFImport, paperPublicationBlocker, requireAdmin, storageRoot } from "@/modules/imports";
 import { displayText } from "@/modules/study";
 
 const MAX_PDF = 10 * 1024 * 1024;
@@ -142,26 +142,36 @@ export async function publishImport(id: string, form: FormData) {
   const selection = z.array(z.uuid()).max(1000).safeParse(form.getAll("draft"));
   if (!selection.success || (scope === "selected" && !selection.data.length)) redirect(`/admin/imports/${id}?mode=publish`);
   const selected = selection.data;
-  const published = await db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     const [paper] = await tx.select().from(imports).where(and(eq(imports.id, id), eq(imports.status, "ready"))).for("no key update");
-    if (!paper) return 0;
+    if (!paper) return { published: 0, blocked: true };
+    const pdf = isPDFImport(paper);
+    if (pdf && (scope === "selected" || selected.length)) return { published: 0, blocked: true };
     const rows = await tx.select().from(drafts).where(and(eq(drafts.importId, id), selected.length ? inArray(drafts.id, selected) : undefined))
       .orderBy(drafts.number).for("update");
+    const flagged = new Set(rows.filter((draft) => draftPublicationIssues(draft).length).map((draft) => draft.id));
+    if (pdf && await paperPublicationBlocker(paper, rows, flagged.size > 0)) return { published: 0, blocked: true };
     const existing = await tx.select().from(questions).where(eq(questions.importId, id));
     const byDraft = new Map(existing.map((row) => [row.draftId, row]));
     let count = 0;
     for (const draft of rows) {
-      const content = questionSchema.safeParse(draft.content);
       const current = byDraft.get(draft.id);
-      if (!content.success || draft.issues.length || publicationIssues(content.data).length ||
-          (current && (current.archivedAt || current.draftGeneration === draft.generation))) continue;
+      if (flagged.has(draft.id) || (!pdf && current?.archivedAt)) continue;
+      if (current?.draftGeneration === draft.generation) {
+        if (pdf && current.archivedAt) {
+          await tx.update(questions).set({ archivedAt: null }).where(eq(questions.id, current.id));
+          count++;
+        }
+        continue;
+      }
+      const content = questionSchema.parse(draft.content);
       const subject = draft.subject ?? paper.subject;
       const topic = draft.topic ?? "General";
       const difficulty = draft.difficulty ?? "Unrated";
       const revision = (current?.revision ?? 0) + 1;
-      const snapshot = { revision, content: content.data, subject, topic, difficulty, tags: draft.tags };
-      const projection = { ...snapshot, draftGeneration: draft.generation,
-        searchText: [displayText(content.data), subject, topic, draft.tags.join(" "), paper.title].join("\n") };
+      const snapshot = { revision, content, subject, topic, difficulty, tags: draft.tags };
+      const projection = { ...snapshot, draftGeneration: draft.generation, archivedAt: null,
+        searchText: [displayText(content), subject, topic, draft.tags.join(" "), paper.title].join("\n") };
       let questionId = current?.id;
       if (questionId) await tx.update(questions).set(projection).where(eq(questions.id, questionId));
       else {
@@ -174,10 +184,29 @@ export async function publishImport(id: string, form: FormData) {
       await tx.insert(editorialEvents).values({ importId: id, questionNumber: draft.number, type: "Published", detail: `Published revision ${revision}.` });
       count++;
     }
-    return count;
+    if (pdf && count) await tx.insert(editorialEvents).values({ importId: id, type: "Paper published",
+      detail: `Published the complete paper with ${rows.length} questions. ${count} added, restored, or updated.` });
+    return { published: count, history: pdf && count > 0 };
+  });
+  if (result.blocked) redirect(`/admin/imports/${id}?mode=publish&blocked=1`);
+  revalidatePath("/", "layout");
+  redirect(`/admin/imports/${id}?${result.history ? "mode=history&" : ""}published=${result.published}`);
+}
+
+export async function unpublishPaper(importId: string): Promise<{ error?: string }> {
+  await requireAdmin();
+  if (!z.uuid().safeParse(importId).success) return { error: "Import unavailable." };
+  const result = await db.transaction(async (tx) => {
+    const [paper] = await tx.select().from(imports).where(eq(imports.id, importId)).for("no key update");
+    if (!paper || paper.status !== "ready" || !isPDFImport(paper)) return { error: "PDF paper unavailable." };
+    const archived = await tx.update(questions).set({ archivedAt: new Date() })
+      .where(and(eq(questions.importId, importId), isNull(questions.archivedAt))).returning({ id: questions.id });
+    if (archived.length) await tx.insert(editorialEvents).values({ importId, type: "Paper unpublished",
+      detail: `Removed ${archived.length} questions from the student bank. Drafts and previous attempts were retained.` });
+    return {};
   });
   revalidatePath("/", "layout");
-  redirect(`/admin/imports/${id}?published=${published}`);
+  return result;
 }
 
 export async function restoreRevision(importId: string, draftId: string, revision: number, generation: number) {
@@ -204,6 +233,8 @@ export async function setArchived(importId: string, draftId: string, archived: b
   await requireAdmin();
   if (![importId, draftId].every((value) => z.uuid().safeParse(value).success) || typeof archived !== "boolean") return;
   await db.transaction(async (tx) => {
+    const [paper] = await tx.select().from(imports).where(eq(imports.id, importId)).for("no key update");
+    if (!paper || paper.status !== "ready" || isPDFImport(paper)) return;
     const [draft] = await tx.select().from(drafts).where(and(eq(drafts.id, draftId), eq(drafts.importId, importId))).for("update");
     if (!draft) return;
     const updated = await tx.update(questions).set({ archivedAt: archived ? new Date() : null })
@@ -231,12 +262,20 @@ export async function deleteImport(importId: string): Promise<{ error?: string; 
   await requireAdmin();
   if (!z.uuid().safeParse(importId).success) return { error: "Import unavailable." };
   const result = await db.transaction(async (tx) => {
-    const [paper] = await tx.select({ status: imports.status }).from(imports)
-      .where(eq(imports.id, importId)).for("no key update");
-    if (!paper) return { error: "Import unavailable." };
+    const [paper] = await tx.select().from(imports).where(eq(imports.id, importId)).for("no key update");
+    if (!paper || paper.status === "deleted") return { error: "Import unavailable." };
     if (paper.status === "processing") return { error: "Wait for processing to finish before deleting this import." };
     if (await tx.$count(questions, eq(questions.importId, importId))) {
-      return { error: "This import has published questions and is retained for study history." };
+      if (!isPDFImport(paper)) return { error: "This import has published questions and is retained for study history." };
+      if (await tx.$count(questions, and(eq(questions.importId, importId), isNull(questions.archivedAt)))) {
+        return { error: "Unpublish this paper before deleting its draft." };
+      }
+      await tx.update(questions).set({ draftId: null }).where(eq(questions.importId, importId));
+      await tx.delete(drafts).where(eq(drafts.importId, importId));
+      await tx.update(imports).set({ status: "deleted", stage: "Draft deleted" }).where(eq(imports.id, importId));
+      await tx.insert(editorialEvents).values({ importId, type: "Draft deleted",
+        detail: "Deleted the draft questions. Published versions and student history were retained." });
+      return { historyRetained: true };
     }
     await tx.delete(editorialEvents).where(eq(editorialEvents.importId, importId));
     await tx.delete(drafts).where(eq(drafts.importId, importId));
@@ -244,6 +283,10 @@ export async function deleteImport(importId: string): Promise<{ error?: string; 
     return {};
   });
   if (result.error) return result;
+  if (result.historyRetained) {
+    revalidatePath("/admin", "layout");
+    return {};
+  }
 
   let filesRetained = false;
   try {

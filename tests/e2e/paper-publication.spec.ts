@@ -1,0 +1,112 @@
+import { expect, test, type Page } from "@playwright/test";
+import { textPdfFixture } from "./detailed-fixture";
+
+const questions = ["1. Which number is even?", "(a) One", "(b) Two",
+  "2. Which number is odd?", "(a) Three", "(b) Four"];
+
+async function upload(page: Page, title: string, answers: string[]) {
+  await page.goto("/admin/imports/new");
+  await page.getByLabel("Paper title").fill(title);
+  await page.getByLabel("Subject").fill("General");
+  await page.getByLabel("Questions PDF", { exact: true }).setInputFiles(textPdfFixture(questions, "questions.pdf"));
+  await page.getByLabel("Answers PDF", { exact: true }).setInputFiles(textPdfFixture(["Answer Key", ...answers], "answers.pdf"));
+  await page.getByRole("button", { name: "Upload and process" }).click();
+  await expect(page.getByText(/2 extracted/)).toBeVisible({ timeout: 35_000 });
+  return page.url();
+}
+
+async function verifyDraft(page: Page, url: string, number: number, answer?: string) {
+  await page.goto(`${url}?mode=edit&q=${number}`);
+  if (answer) await page.getByRole("combobox", { name: "Correct answer" }).selectOption(answer);
+  await page.getByRole("checkbox", { name: /verified this draft/ }).check();
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Draft saved.")).toBeVisible();
+}
+
+test.describe("PDF paper publication", () => {
+  test.skip(process.env.EDITORIAL_TEST_DATABASE !== "1", "Use an isolated database and OCR worker.");
+
+  test("requires both files before processing an import", async ({ page }) => {
+    await page.goto("/admin/imports/new");
+    await page.getByLabel("Paper title").fill("Missing source file");
+    await page.getByLabel("Subject").fill("General");
+    const paper = page.getByLabel("Questions PDF", { exact: true });
+    const answers = page.getByLabel("Answers PDF", { exact: true });
+    await paper.setInputFiles(textPdfFixture(questions, "questions.pdf"));
+    await page.getByRole("button", { name: "Upload and process" }).click();
+    expect(await answers.evaluate((input: HTMLInputElement) => input.validity.valueMissing)).toBe(true);
+    await paper.setInputFiles([]);
+    await answers.setInputFiles(textPdfFixture(["Answer Key", "1. B", "2. A"], "answers.pdf"));
+    await page.getByRole("button", { name: "Upload and process" }).click();
+    expect(await paper.evaluate((input: HTMLInputElement) => input.validity.valueMissing)).toBe(true);
+    await expect(page).toHaveURL(/\/admin\/imports\/new$/);
+  });
+
+  test("blocks the whole paper when one answer is missing from the answers PDF", async ({ page }) => {
+    const title = `Incomplete paper ${Date.now()}`;
+    const url = await upload(page, title, ["1. B"]);
+    await verifyDraft(page, url, 1);
+    await verifyDraft(page, url, 2, "a");
+    await page.goto(`${url}?mode=publish`);
+    await expect(page.getByText(/needs an answer extracted from the answers PDF/)).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Publish \d+ questions?$/ })).toBeDisabled();
+    await page.goto(`/questions?${new URLSearchParams({ q: title })}`);
+    await expect(page.getByText("No questions match these filters.")).toBeVisible();
+  });
+
+  test("keeps the numbering mismatch after all draft flags are cleared", async ({ page }) => {
+    const url = await upload(page, `Mismatched paper ${Date.now()}`, ["1. B", "2. A", "3. A"]);
+    await verifyDraft(page, url, 1);
+    await verifyDraft(page, url, 2);
+    await page.goto(`${url}?mode=publish`);
+    await expect(page.getByRole("alert").filter({ hasText: "Question numbering and the answer key differ" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Publish 0 questions" })).toBeDisabled();
+  });
+
+  test("publishes, unpublishes, republishes and deletes the whole paper draft", async ({ page, browser, baseURL }) => {
+    const title = `Complete paper ${Date.now()}`;
+    const url = await upload(page, title, ["1. B", "2. A"]);
+    await verifyDraft(page, url, 1);
+    await page.goto(`${url}?mode=publish`);
+    await expect(page.getByRole("button", { name: /^Publish \d+ questions?$/ })).toBeDisabled();
+    await verifyDraft(page, url, 2);
+    await page.goto(`${url}?mode=publish`);
+    await page.getByRole("button", { name: "Publish 2 questions" }).click();
+    await expect(page).toHaveURL(/mode=history/);
+    await expect(page.getByText("2 questions published to the student bank.")).toBeVisible();
+    const student = await browser.newPage({ baseURL });
+    try {
+      const list = `/questions?${new URLSearchParams({ source: title })}`;
+      await student.goto(list);
+      await expect(student.getByRole("article")).toHaveCount(2);
+      const first = student.getByRole("article").first();
+      const question = await first.getByRole("link", { name: "Question 1" }).getAttribute("href");
+      await first.getByRole("button", { name: "B. Two", exact: true }).click();
+      await expect(first.getByRole("alert")).toContainText("Correct answer");
+      await page.goto("/admin/imports/publications");
+      const history = page.getByRole("row").filter({ hasText: title });
+      await expect(history).toContainText("Published");
+      await history.getByRole("button", { name: "Unpublish paper" }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Unpublish paper" }).click();
+      await expect(history).toContainText("Unpublished");
+      expect((await student.goto(question!))?.status()).toBe(404);
+      await page.goto(`${url}?mode=publish`);
+      await page.getByRole("button", { name: "Publish 2 questions" }).click();
+      await expect(page.getByText("2 questions published to the student bank.")).toBeVisible();
+      expect((await student.goto(question!))?.status()).toBe(200);
+      await page.getByRole("button", { name: "Unpublish paper" }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Unpublish paper" }).click();
+      await expect(page.getByText("Paper unpublished. The editable draft is available.")).toBeVisible();
+      await page.getByRole("button", { name: "Delete import" }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Delete import" }).click();
+      await expect(page).toHaveURL(/\/admin\/imports$/);
+      await page.getByRole("link", { name: "Publication history" }).click();
+      await expect(page.getByRole("row").filter({ hasText: title })).toContainText("Draft deleted");
+      expect((await student.goto(question!))?.status()).toBe(404);
+      await student.goto("/progress");
+      await expect(student.getByRole("table", { name: "Recent attempts" })).toContainText(title);
+    } finally {
+      await student.close();
+    }
+  });
+});

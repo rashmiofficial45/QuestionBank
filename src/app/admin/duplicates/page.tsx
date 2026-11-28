@@ -1,3 +1,4 @@
+import { requireAdmin } from "@/modules/editorial-auth";
 import Link from "next/link";
 import { keepDuplicates, suppressDuplicate } from "@/app/admin/duplicate-actions";
 import { Button } from "@/components/ui/button";
@@ -5,6 +6,7 @@ import { duplicateGroups } from "@/modules/duplicates";
 import { displayText } from "@/modules/study";
 
 export default async function DuplicatesPage() {
+  await requireAdmin();
   const groups = await duplicateGroups();
   return <>
     <div className="page-heading"><h1>Duplicate questions</h1><p>Compare questions with the same prompt and answer choices across imports.</p></div>

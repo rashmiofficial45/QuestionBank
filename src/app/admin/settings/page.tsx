@@ -1,7 +1,9 @@
+import { requireAdmin } from "@/modules/editorial-auth";
 import { getTaxonomy, getTestDefaults } from "@/modules/editorial-settings";
 import { TaxonomyForm, TaxonomyRow, TestDefaultsForm } from "@/components/editorial-settings-forms";
 
 export default async function SettingsPage() {
+  await requireAdmin();
   const [settings, entries] = await Promise.all([getTestDefaults(), getTaxonomy()]);
   return <>
     <div className="page-heading"><h1>Editorial settings</h1></div>

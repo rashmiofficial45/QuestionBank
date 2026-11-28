@@ -1,3 +1,4 @@
+import { requireAdmin } from "@/modules/editorial-auth";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Eye, FileScan, FileText, History, Pencil, RefreshCw, Send } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -6,40 +7,41 @@ import { EditorialHistory } from "@/components/editorial-history";
 import { Button } from "@/components/ui/button";
 import { DetailedExplanation } from "@/components/detailed-explanation";
 import { DeleteImport } from "@/components/delete-import";
+import { UnpublishPaper } from "@/components/unpublish-paper";
 import { SourcePdf } from "@/components/source-pdf";
 import { OptionContent } from "@/components/option-content";
 import { QuestionContent } from "@/components/question-content";
 import { EditForm, RefreshImport } from "@/components/import-forms";
 import { ImportStatus } from "@/components/import-list";
-import { publicationIssues, questionSchema } from "@/lib/content";
 import { choiceIds } from "@/lib/choice-selection";
 import { isRanked } from "@/lib/ranked-answer";
 import { isWritten } from "@/lib/written-answer";
 import { rankedLabels } from "@/components/ranked-fields";
 import { displayText } from "@/modules/study";
 import { getTaxonomy } from "@/modules/editorial-settings";
-import { getDrafts, getImport, explanationPDF } from "@/modules/imports";
+import { draftPublicationIssues, explanationPDF, getDrafts, getImport, isPDFImport, paperPublicationBlocker } from "@/modules/imports";
 import { publishImport, retryImport } from "../../actions";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Import results" };
 
-export default async function ImportDetails({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ mode?: string; q?: string; published?: string; stale?: string }> }) {
+export default async function ImportDetails({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ mode?: string; q?: string; published?: string; stale?: string; blocked?: string }> }) {
+  await requireAdmin();
   const [{ id }, query] = await Promise.all([params, searchParams]);
   if (!z.uuid().safeParse(id).success) notFound();
   const paper = await getImport(id);
   if (!paper) notFound();
-  const explanationSource = await explanationPDF(id);
-  const rows = paper.status === "ready" ? await getDrafts(id) : [];
-  const checked = rows.map((draft) => {
-    const parsed = questionSchema.safeParse(draft.content);
-    return { ...draft, blockers: [...new Set([...draft.issues, ...(parsed.success ? publicationIssues(parsed.data) : ["Draft content needs correction."])])] };
-  });
+  const pdf = isPDFImport(paper);
+  const [explanationSource, rows] = await Promise.all([explanationPDF(id), paper.status === "ready" ? getDrafts(id) : []]);
+  const checked = rows.map((draft) => ({ ...draft, blockers: draftPublicationIssues(draft) }));
   const selectedIndex = Math.max(0, checked.findIndex((draft) => String(draft.number) === query.q));
   const selected = checked[selectedIndex];
-  const eligible = checked.filter((draft) => !draft.archivedAt && draft.generation !== draft.publishedGeneration && !draft.blockers.length);
   const published = checked.filter((draft) => draft.published && !draft.archivedAt).length;
+  const previouslyPublished = checked.some((draft) => draft.published);
   const flagged = checked.filter((draft) => draft.blockers.length);
+  const paperBlocker = paper.status === "ready" ? await paperPublicationBlocker(paper, rows, flagged.length > 0) : null;
+  const pending = checked.filter((draft) => draft.generation !== draft.publishedGeneration || (pdf && draft.archivedAt));
+  const eligible = paperBlocker ? [] : pending.filter((draft) => (pdf || !draft.archivedAt) && !draft.blockers.length);
   const needsOcrReview = flagged.some((draft) => draft.issues.some((issue) => issue.includes("OCR")));
   const tableCount = checked.flatMap((draft) => draft.content.blocks).filter((block) => block.type === "table").length;
   const base = `/admin/imports/${id}`;
@@ -51,7 +53,9 @@ export default async function ImportDetails({ params, searchParams }: { params: 
       <div className="page-heading"><span className="tile-icon"><FileText size={21} /></span><h1>{paper.title}</h1><p>{paper.subject} · {paper.paperName}</p></div>
       <div className="flex flex-wrap items-center gap-2">
         <ImportStatus value={paper.status} />
-        {paper.status !== "processing" && !checked.some((draft) => draft.published) && <DeleteImport id={id} title={paper.title} />}
+        {pdf && published > 0 && <UnpublishPaper id={id} title={paper.title} count={published} />}
+        {paper.status !== "processing" && paper.status !== "deleted" && (!previouslyPublished || (pdf && !published)) &&
+          <DeleteImport id={id} title={paper.title} historyRetained={previouslyPublished} />}
       </div>
     </div>
     {paper.status !== "ready" ? <section className="panel bank-panel" aria-live="polite"><h2>{paper.stage}</h2>{paper.error && <p className="form-error">{paper.error}</p>}{paper.status === "failed" && <form className="form-actions" action={retryImport.bind(null, id)}><Button type="submit" variant="outline"><RefreshCw />Retry import</Button></form>}{["queued", "processing"].includes(paper.status) && <RefreshImport />}
@@ -70,7 +74,8 @@ export default async function ImportDetails({ params, searchParams }: { params: 
           </div>
         </div>
         {needsOcrReview && <div className="admin-ocr-notice"><FileScan size={19} aria-hidden="true" /><div><strong>OCR verification required</strong><p>Compare flagged drafts with the original PDF. In Edit, confirm verification before publishing.</p></div></div>}
-        {typeof query.published === "string" && /^\d+$/.test(query.published) && <p className="notice" role="status">{query.published === "0" ? "No new questions were published." : `${query.published} ${query.published === "1" ? "question" : "questions"} published to the student bank.`}</p>}
+        {pdf && previouslyPublished && !published && <p className="notice" role="status">Paper unpublished. The editable draft is available.</p>}
+        {!!published && typeof query.published === "string" && /^\d+$/.test(query.published) && <p className="notice" role="status">{query.published === "0" ? "No new questions were published." : `${query.published} ${query.published === "1" ? "question" : "questions"} published to the student bank.`}</p>}
         <nav className="import-workflow" aria-label="Import workflow">
           <Button className="transition-none" variant={mode === "review" ? "default" : "outline"} asChild><Link aria-current={mode === "review" ? "page" : undefined} href={draftLink(selected?.number ?? 1, "review")}><Eye size={17} />Review</Link></Button>
           <Button className="transition-none" variant={mode === "edit" ? "default" : "outline"} asChild><Link aria-current={mode === "edit" ? "page" : undefined} href={draftLink(selected?.number ?? 1, "edit")}><Pencil size={16} />Edit</Link></Button>
@@ -79,13 +84,15 @@ export default async function ImportDetails({ params, searchParams }: { params: 
         </nav>
       </section>
       {mode === "publish" && <section className="panel bank-panel admin-section"><h2>Publication summary</h2>
-        <p className="notice">{eligible.length} questions or revisions are ready for publication. {flagged.length} flagged questions require corrections.</p>
+        {paperBlocker ? <p className="form-error" role="alert">{paperBlocker}</p>
+          : query.blocked === "1" && <p className="form-error" role="alert">Publication was blocked. Review the current paper and try again.</p>}
+        <p className="notice">{pdf ? "PDF papers are published as one batch." : `${eligible.length} questions or revisions are ready for publication.`} {flagged.length} flagged questions require corrections.</p>
         {!!flagged.length && <p><Link className="text-link" href={draftLink(flagged[0].number, "review")}>Go to first flagged question <ArrowRight size={16} /></Link></p>}
         <div className="form-actions">
           <form action={publishImport.bind(null, id)}><Button disabled={!eligible.length} type="submit"><Send size={16} />Publish {eligible.length} {eligible.length === 1 ? "question" : "questions"}</Button></form>
-          {selected && eligible.some((draft) => draft.id === selected.id) && <form action={publishImport.bind(null, id)}><input type="hidden" name="draft" value={selected.id} /><Button variant="outline" type="submit">Publish question {selected.number}</Button></form>}
+          {!pdf && selected && eligible.some((draft) => draft.id === selected.id) && <form action={publishImport.bind(null, id)}><input type="hidden" name="draft" value={selected.id} /><Button variant="outline" type="submit">Publish question {selected.number}</Button></form>}
         </div>
-        {eligible.length > 1 && <form action={publishImport.bind(null, id)} className="admin-section">
+        {!pdf && eligible.length > 1 && <form action={publishImport.bind(null, id)} className="admin-section">
           <input name="scope" type="hidden" value="selected" />
           <fieldset className="grid gap-2"><legend className="mb-2 font-semibold">Select questions to publish</legend>
             <div className="question-index">{eligible.map((row) => <label className="flex items-center gap-2 rounded-md border px-2 py-1" key={row.id}><input type="checkbox" name="draft" value={row.id} />Question {row.number}</label>)}</div>
@@ -112,7 +119,7 @@ export default async function ImportDetails({ params, searchParams }: { params: 
             <div className="section-heading"><h2>{selected.content.sourceLabel ?? `Question ${selected.number}`}</h2><span className={`pill ${selected.blockers.length ? "pill-error" : "pill-success"}`}>{selected.archivedAt ? "Archived" : selected.blockers.length ? "Flagged" : selected.published && selected.publishedGeneration === selected.generation ? `Published · v${selected.publishedRevision}` : selected.published ? "Unpublished revision" : "Validated"}</span></div>
             {selected.blockers.length > 0 && <ul className="form-error">{selected.blockers.map((issue) => <li key={issue}>{issue}</li>)}</ul>}
             {mode === "edit" ? <>
-              {selected.published && <p className="notice">Changes are saved to a draft. Students see revision {selected.publishedRevision} until you publish again.</p>}
+              {selected.published && !selected.archivedAt && <p className="notice">Changes are saved to a draft. Students see revision {selected.publishedRevision} until you publish again.</p>}
               <EditForm key={selected.id} content={selected.content} importId={id} id={selected.id} issues={selected.issues} generation={selected.generation}
                 catalog={await getTaxonomy()} classification={{ subject: selected.subject ?? paper.subject, topic: selected.topic ?? "General", difficulty: selected.difficulty ?? "Unrated", tags: selected.tags }} />
               <DetailedExplanation crops={selected.original.explanationCrops} importId={id} administrative />
@@ -135,6 +142,9 @@ export default async function ImportDetails({ params, searchParams }: { params: 
         </div>
       </>}
     </>}
-    {mode === "history" && <EditorialHistory importId={id} draft={selected} stale={query.stale === "1"} />}
+    {mode === "history" && <>
+      {pdf && <Link className="text-link mt-3" href="/admin/imports/publications">Publication history <ArrowRight size={16} /></Link>}
+      <EditorialHistory importId={id} draft={selected} stale={query.stale === "1"} pdf={pdf} />
+    </>}
   </>;
 }

@@ -73,7 +73,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     }
   }
   const paper = await getImport(id);
-  if (!paper || (!original && (!paper.claimToken || paper.status !== "ready"))) return missing();
+  if (!paper || (!original && (!paper.claimToken || !["ready", "deleted"].includes(paper.status)))) return missing();
   try {
     const path = original ? join(storageRoot(), id, file) : join(storageRoot(), id, paper.claimToken!, file);
     const bytes = new Uint8Array(await readFile(path));

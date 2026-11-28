@@ -75,11 +75,14 @@ def process(conn, job):
                         explanation=explanation if explanation.is_file() else None,
                         detailed=detailed if detailed.is_file() else None,
                         answer_document=answers if answers.is_file() else None, checkpoint=checkpoint)
+        source_error = next((issue for _, _, _, issues in items for issue in issues
+                             if issue.startswith(("Question numbering and the answer key differ",
+                                                  "The answer key booklet could not be matched"))), None)
         with conn.transaction():
             confirmed = conn.execute("""
-                update paper_imports set status='ready', stage='Drafts ready', error=null, lease_until=null
+                update paper_imports set status='ready', stage='Drafts ready', error=%s, lease_until=null
                 where id=%s and claim_token=%s returning id
-            """, (import_id, token)).fetchone()
+            """, (source_error, import_id, token)).fetchone()
             if not confirmed:
                 return
             with conn.cursor() as cursor:
