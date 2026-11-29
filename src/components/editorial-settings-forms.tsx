@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
+import { useActionToast } from "@/components/action-notifications";
 import { removeTaxonomy, saveTaxonomy, saveTestDefaults } from "@/app/admin/settings-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +9,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import type { getTestDefaults, TaxonomyEntry } from "@/modules/editorial-settings";
 
 function Feedback({ status }: { status: { error?: string; message?: string } }) {
+  useActionToast(status, status.message ? "Settings updated" : undefined, "Settings could not be updated");
   return status.error ? <p className="form-error" role="alert">{status.error}</p>
     : status.message ? <p className="text-sm" role="status">{status.message}</p> : null;
 }

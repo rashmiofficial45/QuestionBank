@@ -2,6 +2,7 @@
 
 import { ChevronDown, NotebookPen } from "lucide-react";
 import { useActionState, useId, useState } from "react";
+import { useActionToast } from "@/components/action-notifications";
 import { saveNote } from "@/app/(student)/actions";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -10,6 +11,7 @@ export function QuestionNote({ id, initial }: { id: string; initial: string }) {
   const initialText = initial.replace(/\r\n?/g, "\n");
   const [value, setValue] = useState(initialText);
   const [state, action, pending] = useActionState(saveNote.bind(null, id), {});
+  useActionToast(state, state.note === undefined ? undefined : state.note ? "Study note saved" : "Study note removed", "The note could not be saved");
   const fieldId = useId();
   const saved = state.note ?? initialText;
   const changed = value.trim() !== saved;

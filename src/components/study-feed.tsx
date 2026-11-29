@@ -1,7 +1,8 @@
+import { StudyActionForm } from "@/components/action-notifications";
 import { SearchHighlight } from "@/components/search-highlight";
 import { Pagination, PaginationContent, PaginationEllipsis, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from "@/components/ui/pagination";
 import { pageWindow, searchTerms } from "@/lib/study-controls";
-import { ArrowRight, Bookmark, BookmarkCheck, Search } from "lucide-react";
+import { ArrowRight, Bookmark, BookmarkCheck, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import Link from "next/link";
 import { AnswerForm } from "@/components/answer-form";
 import { QuestionContent } from "@/components/question-content";
@@ -98,7 +99,7 @@ export async function StudyFeed({ searchParams }: { searchParams: SearchParams }
         return <article key={item.id}><Card className="study-card gap-0 shadow-none">
           <CardHeader className="study-card-header">
             <div className="study-card-meta"><Link href={detail} className="question-label">Question {item.number}</Link><span><SearchHighlight text={item.source} terms={terms} /></span></div>
-            <form action={setBookmark.bind(null, item.id, !marked)}><Button variant="ghost" size="icon" aria-label={marked ? `Remove bookmark for question ${item.number}` : `Bookmark question ${item.number}`} aria-pressed={marked}>{marked ? <BookmarkCheck /> : <Bookmark />}</Button></form>
+            <StudyActionForm action={setBookmark.bind(null, item.id, !marked)} success={marked ? "Bookmark removed." : "Bookmark added."}><Button variant="ghost" size="icon" aria-label={marked ? `Remove bookmark for question ${item.number}` : `Bookmark question ${item.number}`} aria-pressed={marked}>{marked ? <BookmarkCheck /> : <Bookmark />}</Button></StudyActionForm>
           </CardHeader>
           <CardContent>
             <div className="study-badges"><Badge variant="secondary"><SearchHighlight text={item.subject} terms={terms} /></Badge>{item.topic !== "General" && <Badge variant="outline"><SearchHighlight text={item.topic} terms={terms} /></Badge>}{item.content.blocks.some((block) => block.type === "table") && <Badge variant="outline">Table</Badge>}{item.tags.map((tag) => <Badge key={tag} variant="outline"><SearchHighlight text={tag} terms={terms} /></Badge>)}</div>
@@ -110,11 +111,11 @@ export async function StudyFeed({ searchParams }: { searchParams: SearchParams }
     </section>
     {pageCount > 1 && <Pagination aria-label="Question pages" className="mt-6">
       <PaginationContent className="flex-wrap justify-center">
-        <PaginationItem>{page > 1 ? <PaginationPrevious href={href(page - 1)} /> : <Button disabled variant="ghost" size="sm">Previous</Button>}</PaginationItem>
+        <PaginationItem>{page > 1 ? <PaginationPrevious href={href(page - 1)} /> : <Button disabled variant="ghost" aria-label="Go to previous page"><ChevronLeft aria-hidden="true" /><span className="hidden sm:block">Previous</span></Button>}</PaginationItem>
         {pageWindow(page, pageCount).map((entry, index) => <PaginationItem key={entry === "gap" ? `gap-${index}` : entry}>
           {entry === "gap" ? <PaginationEllipsis /> : <PaginationLink href={href(entry)} isActive={entry === page} aria-label={`Page ${entry}`}>{entry}</PaginationLink>}
         </PaginationItem>)}
-        <PaginationItem>{page < pageCount ? <PaginationNext href={href(page + 1)} /> : <Button disabled variant="ghost" size="sm">Next</Button>}</PaginationItem>
+        <PaginationItem>{page < pageCount ? <PaginationNext href={href(page + 1)} /> : <Button disabled variant="ghost" aria-label="Go to next page"><span className="hidden sm:block">Next</span><ChevronRight aria-hidden="true" /></Button>}</PaginationItem>
       </PaginationContent>
     </Pagination>}
   </>;

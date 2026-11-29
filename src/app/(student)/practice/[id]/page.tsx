@@ -5,6 +5,7 @@ import { notFound, redirect } from "next/navigation";
 import { z } from "zod";
 import { TestAnswerSummary } from "@/components/test-answer-summary";
 import { TestEnded } from "@/components/test-results";
+import { RouteToast, StudyActionForm } from "@/components/action-notifications";
 import { TestFocusButton } from "@/components/shell";
 import { TestKeyboard } from "@/components/test-keyboard";
 import { summarizeTopics } from "@/lib/topic-performance";
@@ -25,8 +26,8 @@ import { setBookmark } from "../../actions";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Practice test" };
 
-export default async function TestPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ q?: string; review?: string }> }) {
-  const [{ id }, { q, review }, profile] = await Promise.all([params, searchParams, getProfile()]);
+export default async function TestPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ q?: string; review?: string; finished?: string }> }) {
+  const [{ id }, { q, review, finished }, profile] = await Promise.all([params, searchParams, getProfile()]);
   if (!profile || !z.uuid().safeParse(id).success) notFound();
   const session = await ownedSession(id, profile);
   if (!session) notFound();
@@ -65,7 +66,7 @@ export default async function TestPage({ params, searchParams }: { params: Promi
       const version = matchVersion(versions, entry);
       return version ? [{ subject: version.subject, topic: version.topic, correct: entries[position].correct ?? null }] : [];
     }));
-    return <TestEnded id={id} score={score} seconds={seconds} topics={topics} />;
+    return <>{finished === "1" && <RouteToast parameter="finished" message="Test submitted" description="Your results are ready to review." />}<TestEnded id={id} score={score} seconds={seconds} topics={topics} /></>;
   }
   const href = (position: number) => `/practice/${id}?${reviewing ? "review=1&" : ""}q=${position + 1}`;
   const answerSummary = reviewing ? session.manifest.map((entry, position) => {
@@ -103,9 +104,9 @@ export default async function TestPage({ params, searchParams }: { params: Promi
           <div className="flex flex-wrap gap-2 items-center"><Badge variant="secondary">{question.subject}</Badge><span className="text-sm text-muted-foreground">{question.source} · Question {question.number}</span></div>
           <h2 className="test-question-title">Question {index + 1} of {count}</h2>
         </div>
-        <form action={setBookmark.bind(null, pinned.id, !saved)}>
+        <StudyActionForm action={setBookmark.bind(null, pinned.id, !saved)} success={saved ? "Bookmark removed." : "Bookmark added."}>
           <Button type="submit" variant="outline" aria-pressed={saved}>{saved ? <BookmarkCheck /> : <Bookmark />}{saved ? "Bookmarked" : "Bookmark"}</Button>
-        </form>
+        </StudyActionForm>
       </div>
       <QuestionContent blocks={question.content.blocks} importId={question.importId} testSessionId={id} />
       <TestOptions importId={question.importId} key={pinned.id} id={id} questionId={pinned.id} options={question.content.options} interaction={question.content.interaction} response={response}
@@ -115,10 +116,10 @@ export default async function TestPage({ params, searchParams }: { params: Promi
         importId={question.importId} sessionId={id} open />}
     </article>
     <footer className="test-footer">
-      {previous ? <Button asChild variant="outline"><Link href={previous} replace aria-keyshortcuts="ArrowLeft"><ArrowLeft />Previous</Link></Button>
+      {previous ? <Button asChild variant="outline"><Link href={previous} replace scroll={false} aria-keyshortcuts="ArrowLeft"><ArrowLeft />Previous</Link></Button>
         : <Button disabled variant="outline"><ArrowLeft />Previous</Button>}
       <span className="text-muted-foreground text-sm">{index + 1} / {count}</span>
-      {next ? <Button asChild><Link href={next} replace aria-keyshortcuts="ArrowRight">Next<ArrowRight /></Link></Button>
+      {next ? <Button asChild><Link href={next} replace scroll={false} aria-keyshortcuts="ArrowRight">Next<ArrowRight /></Link></Button>
         : <Button disabled>Next<ArrowRight /></Button>}
     </footer>
     {reviewing && <TestAnswerSummary id={id} rows={answerSummary} />}

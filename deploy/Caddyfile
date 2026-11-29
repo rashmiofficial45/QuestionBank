@@ -4,7 +4,7 @@
 }
 
 (student_routes) {
-	@editor path /admin /admin/* /api/v1/admin /api/v1/admin/*
+	@editor path /admin /admin/* /admin-login /api/v1/admin /api/v1/admin/*
 	respond @editor 404
 	header {
 		-Server
@@ -54,9 +54,6 @@ https://130.210.70.114:8443 {
 			Cache-Control "private, no-store"
 			X-Content-Type-Options nosniff
 			Referrer-Policy same-origin
-		}
-		basic_auth bcrypt "Study Atlas Admin" {
-			import /etc/caddy/study-atlas-admin-users
 		}
 		@crossOriginPost {
 			method POST

@@ -26,7 +26,9 @@ export async function grantAdminAccess(_previous: AccessResult, form: FormData):
 
 export async function revokeAdminAccess(id: string) {
   await requireOwner();
-  if (!z.uuid().safeParse(id).success) return;
-  await db.delete(editorialAccounts).where(and(eq(editorialAccounts.id, id), eq(editorialAccounts.role, "admin")));
+  if (!z.uuid().safeParse(id).success) return false;
+  const [removed] = await db.delete(editorialAccounts).where(and(eq(editorialAccounts.id, id), eq(editorialAccounts.role, "admin")))
+    .returning({ id: editorialAccounts.id });
   revalidatePath("/admin/access");
+  return Boolean(removed);
 }

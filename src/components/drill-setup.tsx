@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import { useActionToast } from "@/components/action-notifications";
 import { startDrill } from "@/app/(student)/practice/drill/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +9,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 
 export function DrillSetup({ subjects, topics }: { subjects: string[]; topics: string[] }) {
   const [state, action, pending] = useActionState(startDrill, {});
+  useActionToast(state, undefined, "Practice could not start");
   return <form action={action} className="upload-form">
     <div className="field-grid">
       <label className="field">Subject<NativeSelect name="subject"><NativeSelectOption value="">All subjects</NativeSelectOption>{subjects.map((item) => <NativeSelectOption key={item}>{item}</NativeSelectOption>)}</NativeSelect></label>

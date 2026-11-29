@@ -32,7 +32,7 @@ export async function createQuestion(_previous: Result, form: FormData): Promise
   const id = await stageQuestions(meta.data, "Manual entry", [{ number: 1, subject: meta.data.subject, topic: "General", difficulty: "Unrated", tags: [],
     content: { version: 1, interaction: "single_choice", blocks: [{ id: "stem", type: "paragraph", text: text.data }], options: [], answer: null, explanation: "" },
   }]);
-  redirect(`/admin/imports/${id}?mode=edit&q=1`);
+  redirect(`/admin/imports/${id}?mode=edit&q=1&staged=1`);
 }
 
 export async function uploadQuestionData(_previous: Result, form: FormData): Promise<Result> {
@@ -53,5 +53,5 @@ export async function uploadQuestionData(_previous: Result, form: FormData): Pro
     return { error: error instanceof Error ? error.message : "The question file could not be read." };
   }
   const id = await stageQuestions(meta.data, extension.toUpperCase() + " import", entries);
-  redirect(`/admin/imports/${id}`);
+  redirect(`/admin/imports/${id}?staged=1`);
 }

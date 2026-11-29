@@ -46,7 +46,7 @@ test("practice sessions are scoped to the browser profile", async ({ page, brows
   } finally {
     await stranger.close();
   }
-  page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "Submit test" }).click();
+  await page.getByRole("button", { name: "Submit test", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Submit test", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Test ended" })).toBeVisible();
 });

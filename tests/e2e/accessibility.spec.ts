@@ -53,8 +53,8 @@ test("practice controls remain accessible at phone width", async ({ page }) => {
   await expect(first).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByText("Answer saved", { exact: true })).toBeVisible();
-  page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "Submit test" }).click();
+  await page.getByRole("button", { name: "Submit test", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Submit test", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Test ended" })).toBeVisible();
   await checkAccessibility(page, "Mobile results");
   const topicScroll = page.getByRole("region", { name: "Performance by topic scroll area" });

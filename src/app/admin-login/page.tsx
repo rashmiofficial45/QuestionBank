@@ -5,6 +5,7 @@ import { Shell } from "@/components/shell";
 import { EditorLoginForm } from "@/components/editorial-access-forms";
 import { adminHostEnabled, editorialAccount } from "@/modules/editorial-auth";
 
+export const dynamic = "force-dynamic";
 export const metadata = { title: "Editorial sign in" };
 
 export default async function AdminLoginPage() {

@@ -20,6 +20,7 @@ export function UnpublishPaper({ id, title, count }: { id: string; title: string
         const result = await unpublishPaper(id);
         if (result.error) {
           setError(result.error);
+          toast.error("The paper could not be unpublished");
           return;
         }
         setOpen(false);
@@ -27,6 +28,7 @@ export function UnpublishPaper({ id, title, count }: { id: string; title: string
         router.refresh();
       } catch {
         setError("Could not unpublish this paper. Try again.");
+        toast.error("The paper could not be unpublished");
       }
     });
   }

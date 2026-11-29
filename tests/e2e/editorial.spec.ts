@@ -121,8 +121,9 @@ test("publishes revisions independently of active tests and keeps editorial hist
   await bank.reload();
   await expect(bank.getByRole("radio").first()).toHaveValue("b");
 
-  page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "Submit test" }).click();
+  await page.getByRole("button", { name: "Submit test", exact: true }).click();
+
+  await page.getByRole("alertdialog").getByRole("button", { name: "Submit test", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Test ended" })).toBeVisible();
   await page.getByRole("link", { name: "Review answers" }).click();
   await expect(page.getByText(/2 \/ 2 points.*1 correct/)).toBeVisible();
@@ -265,8 +266,8 @@ test("publishes and grades a multiple-answer question in the bank and a timed te
   await page.reload();
   await expect(testA).toBeChecked();
   await expect(testB).toBeChecked();
-  page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "Submit test" }).click();
+  await page.getByRole("button", { name: "Submit test", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Submit test", exact: true }).click();
   await expect(page.getByRole("region", { name: "Final test score" })).toContainText("2 / 2");
   await page.getByRole("link", { name: "Review answers" }).click();
   await expect(page.locator(".option-correct")).toHaveCount(2);
@@ -319,8 +320,8 @@ test("imports, publishes, and grades True/False questions", async ({ page }) => 
   await expect(page.getByRole("heading", { name: "Question 2 of 2" })).toBeVisible();
   await page.getByRole("button", { name: "B. True", exact: true }).click();
   await expect(page.getByText("Answer saved", { exact: true })).toBeVisible();
-  page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "Submit test" }).click();
+  await page.getByRole("button", { name: "Submit test", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Submit test", exact: true }).click();
   await expect(page.getByRole("region", { name: "Final test score" })).toContainText("1.33 / 4");
   await page.getByRole("link", { name: "Review answers" }).click();
   await page.getByRole("navigation", { name: "Jump to a test question" }).getByRole("link", { name: "Next question" }).click();
@@ -367,8 +368,8 @@ test("imports statement blocks and keeps single-choice grading after editorial e
   await expect(page.getByText("Which of the statements are correct?", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "A. Only statement I", exact: true }).click();
   await expect(page.getByText("Answer saved", { exact: true })).toBeVisible();
-  page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "Submit test" }).click();
+  await page.getByRole("button", { name: "Submit test", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Submit test", exact: true }).click();
   await expect(page.getByRole("region", { name: "Final test score" })).toContainText("-0.67 / 2");
   await page.getByRole("link", { name: "Review answers" }).click();
   await expect(page.locator(".option-correct")).toContainText("Both statements");
@@ -414,8 +415,8 @@ test("imports, edits, and grades an Assertion–Reason question", async ({ page 
   await expect(page.getByText("Select the correct answer.", { exact: true })).toBeVisible();
   await page.locator('.test-options button[value="a"]').click();
   await expect(page.getByText("Answer saved", { exact: true })).toBeVisible();
-  page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "Submit test" }).click();
+  await page.getByRole("button", { name: "Submit test", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Submit test", exact: true }).click();
   await expect(page.getByRole("region", { name: "Final test score" })).toContainText("-0.67 / 2");
   await page.getByRole("link", { name: "Review answers" }).click();
   await expect(page.locator(".option-correct")).toContainText("R does not explain A");
@@ -501,8 +502,8 @@ test("publishes written answers, grades decimals, and tracks study activity", as
   await page.getByLabel("Your response").fill("042.00");
   await page.getByRole("button", { name: "Save response" }).click();
   await expect(page.getByText("Answer saved")).toBeVisible();
-  page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "Submit test" }).click();
+  await page.getByRole("button", { name: "Submit test", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Submit test", exact: true }).click();
   await expect(page.getByRole("region", { name: "Final test score" })).toContainText("2 / 2");
   await page.getByRole("link", { name: "Review answers" }).click();
   await expect(page.getByRole("table", { name: "All test answers" })).toContainText("042.00");
@@ -559,8 +560,8 @@ test("grades matching pairs and chronological order", async ({ page }) => {
   await page.getByRole("combobox", { name: "Position 2" }).selectOption("b");
   await page.getByRole("button", { name: "Save response" }).click();
   await expect(page.getByText("Answer saved")).toBeVisible();
-  page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "Submit test" }).click();
+  await page.getByRole("button", { name: "Submit test", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Submit test", exact: true }).click();
   await expect(page.getByRole("region", { name: "Final test score" })).toContainText("1.33 / 4");
   await page.getByRole("link", { name: "Review answers" }).click();
   await expect(page.getByRole("table", { name: "All test answers" })).toContainText("First quantity");

@@ -24,7 +24,7 @@ export function PracticePalette({ id, index, entries, reviewing = false, previou
   const arrows = entries.length > 1;
   return <nav className="test-palette" aria-label="Jump to a test question">
     {arrows && (previous
-      ? <Button asChild variant="ghost" size="icon-sm"><Link href={previous} replace aria-label="Previous question"><ChevronLeft /></Link></Button>
+      ? <Button asChild variant="ghost" size="icon-sm"><Link href={previous} replace scroll={false} aria-label="Previous question"><ChevronLeft /></Link></Button>
       : <Button variant="ghost" size="icon-sm" type="button" disabled aria-label="Previous question"><ChevronLeft /></Button>)}
     <div className="test-palette-scroll" ref={rail}>
       {entries.map(({ answered, marked, correct }, position) => {
@@ -33,11 +33,11 @@ export function PracticePalette({ id, index, entries, reviewing = false, previou
         return <Link className="test-step" data-state={status} data-marked={marked || undefined}
           href={`/practice/${id}?${reviewing ? "review=1&" : ""}q=${position + 1}`} ref={selected ? active : undefined} key={position}
           aria-current={selected ? "step" : undefined} aria-label={`Question ${position + 1}, ${status}${marked ? ", marked for review" : ""}`}
-          prefetch={false} replace>{position + 1}</Link>;
+          prefetch={false} replace scroll={false}>{position + 1}</Link>;
       })}
     </div>
     {arrows && (next
-      ? <Button asChild variant="ghost" size="icon-sm"><Link href={next} replace aria-label="Next question"><ChevronRight /></Link></Button>
+      ? <Button asChild variant="ghost" size="icon-sm"><Link href={next} replace scroll={false} aria-label="Next question"><ChevronRight /></Link></Button>
       : <Button variant="ghost" size="icon-sm" type="button" disabled aria-label="Next question"><ChevronRight /></Button>)}
   </nav>;
 }

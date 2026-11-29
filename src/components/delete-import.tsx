@@ -21,6 +21,7 @@ export function DeleteImport({ id, title, historyRetained = false }: { id: strin
         const result = await deleteImport(id);
         if (result.error) {
           setError(result.error);
+          toast.error("The import could not be deleted");
           return;
         }
         if (result.filesRetained) toast.warning("Import deleted. Some uploaded files could not be removed.");
@@ -29,6 +30,7 @@ export function DeleteImport({ id, title, historyRetained = false }: { id: strin
         router.replace("/admin/imports");
       } catch {
         setError("Could not delete this import. Try again.");
+        toast.error("The import could not be deleted");
       }
     });
   }

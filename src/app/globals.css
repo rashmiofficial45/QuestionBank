@@ -178,7 +178,7 @@ h2 { font-size: 20px; font-weight: 665; letter-spacing: -.035em; }
 .import-row-arrow { color: var(--muted-foreground); }
 .import-status { flex-shrink: 0; white-space: nowrap; }
 .import-status > span { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.import-status[data-status="ready"] { color: var(--answer-right); background: var(--answer-right-bg); border-color: var(--answer-right-border); }
+.import-status[data-status="published"] { color: var(--answer-right); background: var(--answer-right-bg); border-color: var(--answer-right-border); }
 .import-status[data-status="failed"] { color: var(--answer-wrong); background: var(--answer-wrong-bg); border-color: var(--answer-wrong-border); }
 .workspace-back { margin-bottom: 10px; }
 .admin-ocr-notice p { margin-top: 3px; color: var(--muted-foreground); font-size: 13px; }

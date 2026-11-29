@@ -1,3 +1,4 @@
+import { StudyActionForm } from "@/components/action-notifications";
 import { ArrowLeft, ArrowRight, Bookmark, BookmarkCheck } from "lucide-react";
 import { and, eq } from "drizzle-orm";
 import Link from "next/link";
@@ -26,15 +27,15 @@ export default async function QuestionPage({ params, searchParams }: { params: P
   ]);
   const nextHref = next ? `/questions/${next.slug}${revising ? "?from=revision" : practice === "1" ? "?practice=1" : ""}` : undefined;
   return <div className="question-workspace">
-    <div className="question-nav"><Link className="text-link" href={revising ? "/revision" : "/questions"}><ArrowLeft size={16} /> {revising ? "Back to Revision" : "Question bank"}</Link><form action={setBookmark.bind(null, question.id, !saved)}><Button type="submit" variant="outline">{saved ? <BookmarkCheck size={17} /> : <Bookmark size={17} />}{saved ? "Bookmarked" : "Bookmark"}</Button></form></div>
+    <div className="question-nav"><Link className="text-link" href={revising ? "/revision" : "/questions"}><ArrowLeft size={16} /> {revising ? "Back to Revision" : "Question bank"}</Link><StudyActionForm action={setBookmark.bind(null, question.id, !saved)} success={saved ? "Bookmark removed." : "Bookmark added."}><Button type="submit" variant="outline">{saved ? <BookmarkCheck size={17} /> : <Bookmark size={17} />}{saved ? "Bookmarked" : "Bookmark"}</Button></StudyActionForm></div>
     <article className="panel solve-panel">
       <div className="question-kicker"><span className="pill">{question.subject}</span><span>{question.source}</span></div>
       <h1>Question {question.number}</h1>
-      <form className="mb-3" action={markRevision.bind(null, question.id, !marked)}><Button type="submit" variant="outline" size="sm">{marked ? "Unmark for revision" : "Mark for revision"}</Button></form>
+      <StudyActionForm className="mb-3" action={markRevision.bind(null, question.id, !marked)} success={marked ? "Removed from revision." : "Added to revision."}><Button type="submit" variant="outline" size="sm">{marked ? "Unmark for revision" : "Mark for revision"}</Button></StudyActionForm>
       <QuestionContent blocks={question.content.blocks} importId={question.importId} />
       <AnswerForm importId={question.importId} mode={practice === "1" ? "practice" : "bank"} id={question.id} revision={question.revision} options={question.content.options} interaction={question.content.interaction} prompts={question.content.interaction === "pair_matching" ? question.content.prompts : undefined} next={nextHref} />
     </article>
     <QuestionNote key={question.id} id={question.id} initial={notes[0]?.text ?? ""} />
-    {nextHref && <div className="mt-3 flex justify-end"><Link className="text-link" href={nextHref}>Skip to next question <ArrowRight size={16} /></Link></div>}
+    {nextHref && <div className="mt-3 flex justify-end"><Link className="text-link" href={nextHref} scroll={false}>Skip to next question <ArrowRight size={16} /></Link></div>}
   </div>;
 }

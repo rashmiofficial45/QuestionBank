@@ -29,23 +29,25 @@ export async function submitAnswer(questionId: string, revision: number, mode: "
 }
 
 export async function markRevision(questionId: string, marked: boolean) {
-  if (!z.uuid().safeParse(questionId).success || typeof marked !== "boolean") return;
+  if (!z.uuid().safeParse(questionId).success || typeof marked !== "boolean") return false;
   const [question] = await db.select({ id: questions.id }).from(questions).where(and(eq(questions.id, questionId), activeQuestion));
-  if (!question) return;
+  if (!question) return false;
   const profileId = await getProfile(marked);
-  if (!profileId) return;
+  if (!profileId) return false;
   if (marked) await db.insert(studyRevision).values({ profileId, questionId }).onConflictDoNothing();
   else await db.delete(studyRevision).where(and(eq(studyRevision.profileId, profileId), eq(studyRevision.questionId, questionId)));
   revalidatePath("/", "layout");
+  return true;
 }
 
 export async function setBookmark(questionId: string, selected: boolean) {
-  if (!z.uuid().safeParse(questionId).success) return;
+  if (!z.uuid().safeParse(questionId).success) return false;
   const profileId = (await getProfile(true))!;
   if (selected) await db.insert(bookmarks).values({ profileId, questionId }).onConflictDoNothing();
   else await db.delete(bookmarks).where(and(eq(bookmarks.profileId, profileId), eq(bookmarks.questionId, questionId)));
   revalidatePath("/bookmarks");
   revalidatePath("/", "layout");
+  return true;
 }
 
 type NoteState = { note?: string; error?: string };
@@ -66,7 +68,7 @@ export async function saveNote(questionId: string, _state: NoteState, form: Form
 
 export async function resetProgress() {
   const profileId = await getProfile();
-  if (!profileId) return;
+  if (!profileId) return false;
   await db.transaction(async (tx) => {
     await tx.select({ id: practiceSessions.id }).from(practiceSessions).where(eq(practiceSessions.profileId, profileId)).for("update");
     await tx.select({ id: studyDrills.id }).from(studyDrills).where(eq(studyDrills.profileId, profileId)).for("update");
@@ -78,4 +80,5 @@ export async function resetProgress() {
     await tx.delete(studyNotes).where(eq(studyNotes.profileId, profileId));
   });
   revalidatePath("/", "layout");
+  return true;
 }

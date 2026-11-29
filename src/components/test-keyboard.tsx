@@ -19,7 +19,7 @@ export function TestKeyboard({ previous, next, children }: { previous?: string; 
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
         event.preventDefault();
         const href = event.key === "ArrowLeft" ? previous : next;
-        if (href && !navigating) startNavigation(() => router.replace(href));
+        if (href && !navigating) startNavigation(() => router.replace(href, { scroll: false }));
       }
 
       if (event.key === "ArrowUp" || event.key === "ArrowDown") {

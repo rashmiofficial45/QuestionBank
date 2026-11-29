@@ -82,12 +82,13 @@ export async function saveResponse(id: string, questionId: string, _state: Pract
   return result;
 }
 
-export async function finishPractice(id: string) {
+export async function finishPractice(id: string, _previous: { error?: string }): Promise<{ error?: string }> {
   const profileId = await getProfile();
-  if (!profileId || !z.uuid().safeParse(id).success) return;
-  await db.transaction(async (tx) => {
+  if (!profileId || !z.uuid().safeParse(id).success) return { error: "This test is unavailable." };
+  const submitted = await db.transaction(async (tx) => {
     const [session] = await tx.select().from(practiceSessions).where(and(eq(practiceSessions.id, id), eq(practiceSessions.profileId, profileId))).for("update");
-    if (!session || session.submittedAt) return;
+    if (!session) return false;
+    if (session.submittedAt) return true;
     const versions = await tx.select().from(questionVersions).where(versionLookup(session.manifest));
     const recorded = session.manifest.flatMap((entry) => {
       const { option, options } = session.responses[entry.id] ?? {};
@@ -102,12 +103,14 @@ export async function finishPractice(id: string) {
     });
     if (recorded.length) await tx.insert(attempts).values(recorded);
     await tx.update(practiceSessions).set({ submittedAt: new Date() }).where(eq(practiceSessions.id, id));
+    return true;
   });
+  if (!submitted) return { error: "This test is unavailable." };
   revalidatePath("/");
   revalidatePath("/progress");
   revalidatePath("/practice");
   revalidatePath("/revision");
-  redirect(`/practice/${id}`, RedirectType.replace);
+  redirect(`/practice/${id}?finished=1`, RedirectType.replace);
 }
 
 export async function deleteTestReview(id: string) {

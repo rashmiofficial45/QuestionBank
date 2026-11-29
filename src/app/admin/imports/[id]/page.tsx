@@ -13,6 +13,7 @@ import { OptionContent } from "@/components/option-content";
 import { QuestionContent } from "@/components/question-content";
 import { EditForm, RefreshImport } from "@/components/import-forms";
 import { ImportStatus } from "@/components/import-list";
+import { ImportProcessingToast, RouteToast } from "@/components/action-notifications";
 import { choiceIds } from "@/lib/choice-selection";
 import { isRanked } from "@/lib/ranked-answer";
 import { isWritten } from "@/lib/written-answer";
@@ -25,7 +26,7 @@ import { publishImport, retryImport } from "../../actions";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Import results" };
 
-export default async function ImportDetails({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ mode?: string; q?: string; published?: string; stale?: string; blocked?: string }> }) {
+export default async function ImportDetails({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ mode?: string; q?: string; published?: string; stale?: string; blocked?: string; uploaded?: string; staged?: string }> }) {
   await requireAdmin();
   const [{ id }, query] = await Promise.all([params, searchParams]);
   if (!z.uuid().safeParse(id).success) notFound();
@@ -42,17 +43,24 @@ export default async function ImportDetails({ params, searchParams }: { params: 
   const paperBlocker = paper.status === "ready" ? await paperPublicationBlocker(paper, rows, flagged.length > 0) : null;
   const pending = checked.filter((draft) => draft.generation !== draft.publishedGeneration || (pdf && draft.archivedAt));
   const eligible = paperBlocker ? [] : pending.filter((draft) => (pdf || !draft.archivedAt) && !draft.blockers.length);
+  const fullyLive = published > 0 && published === checked.length && !pending.length;
   const needsOcrReview = flagged.some((draft) => draft.issues.some((issue) => issue.includes("OCR")));
   const tableCount = checked.flatMap((draft) => draft.content.blocks).filter((block) => block.type === "table").length;
   const base = `/admin/imports/${id}`;
   const mode = query.mode === "review" || query.mode === "edit" || query.mode === "publish" || query.mode === "history" ? query.mode : "";
   const draftLink = (number: number, kind = mode) => `${base}?mode=${kind}&q=${number}`;
   return <>
+    <ImportProcessingToast id={id} status={paper.status} />
+    {query.uploaded === "1" && <RouteToast parameter="uploaded" message={paper.status === "ready" ? "PDF processing complete" : paper.status === "failed" ? "PDF processing failed" : "PDFs received"} type={paper.status === "failed" ? "error" : "success"} />}
+    {query.staged === "1" && <RouteToast parameter="staged" message="Question drafts created" />}
+    {typeof query.published === "string" && /^\d+$/.test(query.published) && <RouteToast parameter="published" message={query.published === "0" ? "No publication changes" : "Publication complete"} type={query.published === "0" ? "info" : "success"} />}
+    {query.blocked === "1" && <RouteToast parameter="blocked" type="error" message="Publication needs attention" />}
+    {query.stale === "1" && <RouteToast parameter="stale" type="error" message="The draft needs to be reloaded" />}
     <Link className="text-link workspace-back" href="/admin/imports"><ArrowLeft size={16} /> PDF imports</Link>
     <div className="admin-head">
       <div className="page-heading"><span className="tile-icon"><FileText size={21} /></span><h1>{paper.title}</h1><p>{paper.subject} · {paper.paperName}</p></div>
       <div className="flex flex-wrap items-center gap-2">
-        <ImportStatus value={paper.status} />
+        <ImportStatus value={paper.status} live={published} total={checked.length} wasPublished={previouslyPublished} />
         {pdf && published > 0 && <UnpublishPaper id={id} title={paper.title} count={published} />}
         {paper.status !== "processing" && paper.status !== "deleted" && (!previouslyPublished || (pdf && !published)) &&
           <DeleteImport id={id} title={paper.title} historyRetained={previouslyPublished} />}
@@ -84,12 +92,14 @@ export default async function ImportDetails({ params, searchParams }: { params: 
         </nav>
       </section>
       {mode === "publish" && <section className="panel bank-panel admin-section"><h2>Publication summary</h2>
-        {paperBlocker ? <p className="form-error" role="alert">{paperBlocker}</p>
+        {paperBlocker && !fullyLive ? <p className="form-error" role="alert">{paperBlocker}</p>
           : query.blocked === "1" && <p className="form-error" role="alert">Publication was blocked. Review the current paper and try again.</p>}
-        <p className="notice">{pdf ? "PDF papers are published as one batch." : `${eligible.length} questions or revisions are ready for publication.`} {flagged.length} flagged questions require corrections.</p>
+        {fullyLive
+          ? <p className="notice">{published === 1 ? "This question is" : `All ${published} questions are`} live in the student bank.</p>
+          : <p className="notice">{pdf ? "PDF papers are published as one batch." : `${eligible.length} questions or revisions are ready for publication.`}{flagged.length > 0 && (flagged.length === 1 ? " One flagged question needs correction." : ` ${flagged.length} flagged questions need corrections.`)}</p>}
         {!!flagged.length && <p><Link className="text-link" href={draftLink(flagged[0].number, "review")}>Go to first flagged question <ArrowRight size={16} /></Link></p>}
         <div className="form-actions">
-          <form action={publishImport.bind(null, id)}><Button disabled={!eligible.length} type="submit"><Send size={16} />Publish {eligible.length} {eligible.length === 1 ? "question" : "questions"}</Button></form>
+          {(pending.length > 0 || !published) && <form action={publishImport.bind(null, id)}><Button disabled={!eligible.length} type="submit"><Send size={16} />Publish {eligible.length} {eligible.length === 1 ? "question" : "questions"}</Button></form>}
           {!pdf && selected && eligible.some((draft) => draft.id === selected.id) && <form action={publishImport.bind(null, id)}><input type="hidden" name="draft" value={selected.id} /><Button variant="outline" type="submit">Publish question {selected.number}</Button></form>}
         </div>
         {!pdf && eligible.length > 1 && <form action={publishImport.bind(null, id)} className="admin-section">
@@ -102,8 +112,8 @@ export default async function ImportDetails({ params, searchParams }: { params: 
       </section>}
       {selected && (mode === "review" || mode === "edit") && <>
         <section className="panel bank-panel admin-section">
-          <div className="question-nav"><h2>{mode === "review" ? "Review extracted questions" : "Edit draft questions"}</h2>{flagged.length > 0 && <Link className="text-link" href={draftLink(flagged[0].number)}>First flagged <ArrowRight size={14} /></Link>}</div>
-          <div className="question-index" aria-label="Question numbers">{checked.map((draft) => <Link key={draft.id} href={draftLink(draft.number)} aria-current={draft.id === selected.id ? "page" : undefined} aria-label={`Question ${draft.number}${draft.blockers.length ? ", flagged" : ""}`} data-flagged={Boolean(draft.blockers.length)}>{draft.number}</Link>)}</div>
+          <div className="question-nav"><h2>{mode === "review" ? "Review extracted questions" : "Edit draft questions"}</h2>{flagged.length > 0 && <Link className="text-link" href={draftLink(flagged[0].number)} scroll={false}>First flagged <ArrowRight size={14} /></Link>}</div>
+          <div className="question-index" aria-label="Question numbers">{checked.map((draft) => <Link key={draft.id} href={draftLink(draft.number)} scroll={false} aria-current={draft.id === selected.id ? "page" : undefined} aria-label={`Question ${draft.number}${draft.blockers.length ? ", flagged" : ""}`} data-flagged={Boolean(draft.blockers.length)}>{draft.number}</Link>)}</div>
         </section>
         <div className={selected.page > 0 ? "review-layout" : "admin-section"}>
           {selected.page > 0 && <section className="panel bank-panel admin-source-panel">
@@ -134,10 +144,12 @@ export default async function ImportDetails({ params, searchParams }: { params: 
                 })}</ul>}
                 <DetailedExplanation text={selected.content.explanation} crops={selected.content.explanationCrops} importId={id} administrative open />
               </>}
-            <div className="question-nav admin-section">
-              {selectedIndex > 0 ? <Link className="text-link" href={draftLink(checked[selectedIndex - 1].number)}><ArrowLeft size={15} />Previous</Link> : <span />}
-              {selectedIndex + 1 < checked.length && <Link className="text-link" href={draftLink(checked[selectedIndex + 1].number)}>Next<ArrowRight size={15} /></Link>}
-            </div>
+            {checked.length > 1 && <nav className="question-nav admin-section" aria-label="Review question navigation">
+              {selectedIndex > 0 ? <Button variant="outline" size="sm" asChild><Link href={draftLink(checked[selectedIndex - 1].number)} scroll={false} aria-label="Previous question"><ArrowLeft aria-hidden="true" />Previous</Link></Button>
+                : <Button variant="outline" size="sm" disabled aria-label="Previous question"><ArrowLeft aria-hidden="true" />Previous</Button>}
+              {selectedIndex + 1 < checked.length ? <Button variant="outline" size="sm" asChild><Link href={draftLink(checked[selectedIndex + 1].number)} scroll={false} aria-label="Next question">Next<ArrowRight aria-hidden="true" /></Link></Button>
+                : <Button variant="outline" size="sm" disabled aria-label="Next question">Next<ArrowRight aria-hidden="true" /></Button>}
+            </nav>}
           </section>
         </div>
       </>}

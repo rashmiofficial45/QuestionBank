@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import { useActionToast } from "@/components/action-notifications";
 import { createQuestion, uploadQuestionData } from "@/app/admin/question-entry-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 
 export function QuestionEntryForm({ manual }: { manual: boolean }) {
   const [state, action, pending] = useActionState(manual ? createQuestion : uploadQuestionData, {});
+  useActionToast(state, undefined, "Drafts could not be created");
   return <form className="upload-form" action={action}>
     <div className="field-grid">
       <label className="field">Source title<Input name="title" required maxLength={120} /></label>

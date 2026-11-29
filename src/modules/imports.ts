@@ -49,7 +49,13 @@ export async function paperPublicationBlocker(paper: Paper, rows: Draft[], hasFl
 }
 
 export function recentImports() {
-  return db.select().from(imports).where(ne(imports.status, "deleted")).orderBy(desc(imports.createdAt)).limit(100);
+  const paperId = sql`${imports}.${sql.identifier("id")}`;
+  return db.select({
+    ...getTableColumns(imports),
+    draftCount: sql<number>`(select count(*) from ${drafts} d where d.import_id = ${paperId})`.mapWith(Number),
+    liveCount: sql<number>`(select count(*) from ${questions} q where q.import_id = ${paperId} and q.archived_at is null)`.mapWith(Number),
+    wasPublished: sql<boolean>`exists (select 1 from ${questions} q where q.import_id = ${paperId})`,
+  }).from(imports).where(ne(imports.status, "deleted")).orderBy(desc(imports.createdAt)).limit(100);
 }
 
 export function paperPublicationHistory() {

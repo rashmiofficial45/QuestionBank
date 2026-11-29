@@ -16,7 +16,7 @@ Use this guide after changing the app on your Mac. Git captures the exact code y
 - **Password-protected admin** [https://130.210.70.114:8443/admin](https://130.210.70.114:8443/admin)
 - **Admin through SSH** [http://127.0.0.1:3200/admin](http://127.0.0.1:3200/admin)
 
-Anyone with the public URL can open the student site. The admin HTTPS link requires a password. The SSH tunnel is also available for admin access and for student profiles saved at the localhost address. An ordinary app release uses your existing VM and needs only the SSH key. It requires no Git push, Oracle API credentials, or new cloud resources.
+Anyone with the public URL can open the student site. The admin HTTPS link opens Study Atlas sign-in for Owner and Admin accounts. The SSH tunnel remains available for student profiles saved at the localhost address. An ordinary app release uses your existing VM and needs only the SSH key. It requires no Git push, Oracle API credentials, or new cloud resources.
 
 ## 1. Test your changes on the Mac
 
@@ -225,7 +225,7 @@ ssh -N -o ExitOnForwardFailure=yes -o IdentitiesOnly=yes -o StrictHostKeyCheckin
   ubuntu@130.210.70.114
 ```
 
-- Open the [public student site](https://130.210.70.114/) and check the [password-protected admin console](https://130.210.70.114:8443/admin). The [localhost student site](http://127.0.0.1:8080/) is also available for study history already saved at that address.
+- Open the [public student site](https://130.210.70.114/) and sign in to the [admin console](https://130.210.70.114:8443/admin) using a Study Atlas Owner or Admin account. The [localhost student site](http://127.0.0.1:8080/) is also available for study history already saved at that address.
 - Refresh any tabs that were open during the release. Check the exact change you shipped and confirm that an existing question and import still load.
 - If the release changed OCR or file handling, import a small disposable paper and answer key through the admin console, wait for Review, check the extraction, and delete the unpublished test import when finished.
 - For destructive or bulk tests, use an isolated database and file volume.

@@ -2,6 +2,8 @@
 
 import { useActionState, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { useActionToast } from "@/components/action-notifications";
 import { ArrowDown, ArrowUp, FileText, FileUp, Plus, Save, Trash2, X } from "lucide-react";
 import { saveDraft, uploadPapers } from "@/app/admin/actions";
 import { Button } from "@/components/ui/button";
@@ -50,6 +52,7 @@ function PdfFileField({ name, label, hint, disabled }: {
         const { files } = event.dataTransfer;
         if (files.length !== 1 || !/\.pdf$/i.test(files[0].name) || files[0].size > 10 * 1024 * 1024) {
           setError("Drop one PDF up to 10 MB.");
+          toast.error("Invalid PDF selection");
           return;
         }
         input.files = files;
@@ -84,6 +87,7 @@ function PdfFileField({ name, label, hint, disabled }: {
 
 export function UploadForm() {
   const [state, action, pending] = useActionState(uploadPapers, {});
+  useActionToast(state, undefined, "The PDFs could not be uploaded");
   return <form className="upload-form" action={action}>
     <div className="field-grid">
       <label className="field">Paper title <Input name="title" required maxLength={120} placeholder="Polity PT-01" /></label>
@@ -118,6 +122,7 @@ export function EditForm({ content, importId, id, issues, generation, classifica
   content: Content; importId: string; id: string; issues: string[]; generation: number; classification: Classification; catalog: TaxonomyEntry[];
 }) {
   const [state, action, pending] = useActionState(saveDraft.bind(null, importId, id, generation), {});
+  useActionToast(state, state.saved && !state.automatic ? "Draft changes saved" : undefined, "The draft could not be saved");
   const initial = useMemo(() => ({
     blocks: content.blocks,
     options: content.options.map((option, index) => ({

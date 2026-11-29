@@ -1,6 +1,7 @@
 import { requireAdmin } from "@/modules/editorial-auth";
 import { ArrowLeft, History } from "lucide-react";
 import Link from "next/link";
+import { ImportStatus } from "@/components/import-list";
 import { UnpublishPaper } from "@/components/unpublish-paper";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { paperPublicationHistory } from "@/modules/imports";
@@ -22,7 +23,7 @@ export default async function PublicationHistoryPage() {
           <TableHeader><TableRow><TableHead>Paper</TableHead><TableHead>Status</TableHead><TableHead>Live questions</TableHead><TableHead>Last published</TableHead><TableHead>Actions</TableHead></TableRow></TableHeader>
           <TableBody>{papers.map((paper) => <TableRow key={paper.id}>
             <TableCell><strong>{paper.title}</strong><div className="text-muted-foreground">{paper.subject}</div></TableCell>
-            <TableCell>{paper.status === "deleted" ? "Draft deleted" : !paper.active ? "Unpublished" : paper.active < paper.total ? "Partially published" : "Published"}</TableCell>
+            <TableCell><ImportStatus value={paper.status} live={paper.active} total={paper.total} wasPublished /></TableCell>
             <TableCell>{paper.active} of {paper.total}</TableCell>
             <TableCell>{paper.lastPublished ? date.format(paper.lastPublished) : "Unavailable"}</TableCell>
             <TableCell><div className="flex flex-wrap items-center gap-3">

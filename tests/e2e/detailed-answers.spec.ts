@@ -128,8 +128,8 @@ test("publishes the combined Polity answer PDF and reveals original explanations
     expect((await testPage.request.get(withSession)).status()).toBe(404);
     await testPage.getByRole("button", { name: "A. Article 1", exact: true }).click();
     await expect(testPage.getByText("1 of 50 answered", { exact: true })).toBeVisible();
-    testPage.once("dialog", (dialog) => dialog.accept());
-    await testPage.getByRole("button", { name: "Submit test" }).click();
+    await testPage.getByRole("button", { name: "Submit test", exact: true }).click();
+    await testPage.getByRole("alertdialog").getByRole("button", { name: "Submit test", exact: true }).click();
     await testPage.getByRole("link", { name: "Review answers" }).click();
     await expect(testPage.locator("details[open] > summary")).toHaveText("Detailed explanation");
     expect((await testPage.request.get(withSession)).status()).toBe(200);

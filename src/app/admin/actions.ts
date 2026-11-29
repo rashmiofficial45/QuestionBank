@@ -17,7 +17,7 @@ import { displayText } from "@/modules/study";
 
 const MAX_PDF = 10 * 1024 * 1024;
 const uploadMeta = z.object({ title: z.string().trim().min(1).max(120), subject: z.string().trim().min(1).max(60) });
-export type FormStatus = { error?: string; saved?: boolean };
+export type FormStatus = { error?: string; saved?: boolean; automatic?: boolean };
 
 async function validPDF(file: FormDataEntryValue | null): Promise<File | null> {
   if (!(file instanceof File) || file.size < 8 || file.size > MAX_PDF) return null;
@@ -59,7 +59,7 @@ export async function uploadPapers(_previous: FormStatus, form: FormData): Promi
     return { error: "The import could not be queued. Open PDF imports to check its status before uploading again." };
   }
   revalidatePath("/admin/imports");
-  redirect(`/admin/imports/${id}`);
+  redirect(`/admin/imports/${id}?uploaded=1`);
 }
 
 export async function saveDraft(importId: string, id: string, generation: number, _previous: FormStatus, form: FormData): Promise<FormStatus> {
@@ -129,7 +129,7 @@ export async function saveDraft(importId: string, id: string, generation: number
       generation: draft.generation + 1, editedAt: new Date() }).where(eq(drafts.id, id));
     await tx.insert(editorialEvents).values({ importId, questionNumber: draft.number, type: "Draft saved",
       detail: issues.length < draft.issues.length ? "Saved changes and confirmed source verification." : "Saved changes for publication review." });
-    return { saved: true };
+    return { saved: true, automatic: form.get("save-mode") === "automatic" };
   });
   revalidatePath(`/admin/imports/${importId}`);
   return result;

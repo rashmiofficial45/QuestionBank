@@ -17,9 +17,9 @@ Expect a ready response and a 404 for admin on port 443. If HTTPS fails while lo
 
 ## Share the admin console
 
-Open [Admin](https://130.210.70.114:8443/admin) or [Publication history](https://130.210.70.114:8443/admin/imports/publications) in a browser. Port 8443 is reachable without SSH. Caddy requires a username and password for every route on that port. Share the credential privately with people authorized to upload, edit, publish, and delete papers.
+Open [Admin](https://130.210.70.114:8443/admin) or [Publication history](https://130.210.70.114:8443/admin/imports/publications) in a browser. Port 8443 is reachable without SSH. Study Atlas redirects signed-out visitors to its own sign-in page.
 
-The credential is in `~/Library/Application Support/Study Atlas OCI/admin-access.txt` on the Mac. The VM stores its hash in `/etc/caddy/study-atlas-admin-users`. If rotating the password, use `caddy hash-password` via stdin and replace the matching hash in that file. Validate the Caddy configuration and restart Caddy. A request without credentials to port 8443 should return HTTP 401.
+The `owner` account can add or revoke individual admin accounts under **Manage access**. Each admin signs in with their own account. After a deployment, check that a signed-out browser reaches `/admin-login` and that protected import files remain inaccessible until sign-in.
 
 ## Connect from the Mac
 
@@ -35,7 +35,7 @@ ssh -N -o ExitOnForwardFailure=yes -o IdentitiesOnly=yes -o StrictHostKeyCheckin
 - Student site — [127.0.0.1:8080](http://127.0.0.1:8080/)
 - Admin console — [127.0.0.1:3200/admin](http://127.0.0.1:3200/admin)
 
-SSH encrypts traffic between your Mac and the VM. Caddy keeps a separate loopback listener for tunneled student access. Both Next.js services bind to loopback. The public admin listener authenticates requests before forwarding them to the admin service. The student app has admin disabled.
+SSH encrypts traffic between your Mac and the VM. Caddy keeps a separate loopback listener for tunneled student access. Both Next.js services bind to loopback. The admin service checks the Study Atlas session for protected pages and files. The student app has admin disabled.
 
 ### If the site stops opening on the Mac
 

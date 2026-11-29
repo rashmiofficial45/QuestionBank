@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 type Region = { page: number; bounds: [number, number, number, number] };
@@ -98,10 +99,10 @@ export function SourcePdf({ url, sourcePage, questionNumber, sourceText, regions
   }, [document, page, regions, width, zoom, sourcePage, sourceText]);
 
   return <div className="grid gap-2">
-    <div className="flex flex-wrap items-center gap-2" aria-label="PDF controls">
-      <Button type="button" size="sm" variant="outline" disabled={!document || page <= 1} onClick={() => setPage(page - 1)}>Previous page</Button>
+    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="PDF controls">
+      <Button type="button" size="sm" variant="outline" aria-label="Previous page" disabled={!document || page <= 1} onClick={() => setPage(page - 1)}><ChevronLeft aria-hidden="true" /><span className="hidden sm:inline">Previous</span></Button>
       <span className="text-xs tabular-nums" aria-live="polite">Page {page}{document ? ` of ${document.numPages}` : ""}</span>
-      <Button type="button" size="sm" variant="outline" disabled={!document || page >= document.numPages} onClick={() => setPage(page + 1)}>Next page</Button>
+      <Button type="button" size="sm" variant="outline" aria-label="Next page" disabled={!document || page >= document.numPages} onClick={() => setPage(page + 1)}><span className="hidden sm:inline">Next</span><ChevronRight aria-hidden="true" /></Button>
       <Button type="button" size="sm" variant="outline" aria-label="Zoom out" disabled={zoom <= 0.5} onClick={() => setZoom(zoom - 0.25)}>−</Button>
       <Button type="button" size="sm" variant="outline" aria-label="Zoom in" disabled={zoom >= 3} onClick={() => setZoom(zoom + 0.25)}>+</Button>
     </div>

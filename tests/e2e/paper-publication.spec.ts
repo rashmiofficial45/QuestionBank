@@ -73,7 +73,23 @@ test.describe("PDF paper publication", () => {
     await page.goto(`${url}?mode=publish`);
     await page.getByRole("button", { name: "Publish 2 questions" }).click();
     await expect(page).toHaveURL(/mode=history/);
+    await expect(page.locator("[data-sonner-toast]").getByText("Publication complete", { exact: true })).toBeVisible();
     await expect(page.getByText("2 questions published to the student bank.")).toBeVisible();
+    await page.goto(url);
+    await expect(page.getByText("Published", { exact: true })).toBeVisible();
+    await page.goto(`${url}?mode=publish`);
+    await expect(page.getByText("All 2 questions are live in the student bank.")).toBeVisible();
+    await page.getByRole("link", { name: "Review", exact: true }).click();
+    const navigation = page.getByRole("navigation", { name: "Review question navigation" });
+    await expect(navigation.getByRole("button", { name: "Previous question" })).toBeDisabled();
+    await navigation.getByRole("link", { name: "Next question" }).click();
+    await expect(page).toHaveURL(/q=2$/);
+    await navigation.getByRole("link", { name: "Previous question" }).click();
+    await expect(page).toHaveURL(/q=1$/);
+    await page.goto("/admin/imports");
+    const importRow = page.getByRole("link").filter({ hasText: title });
+    await expect(importRow.getByText("Published", { exact: true })).toBeVisible();
+    await expect(importRow).toContainText("2 live");
     const student = await browser.newPage({ baseURL });
     try {
       const list = `/questions?${new URLSearchParams({ source: title })}`;
@@ -89,6 +105,8 @@ test.describe("PDF paper publication", () => {
       await history.getByRole("button", { name: "Unpublish paper" }).click();
       await page.getByRole("alertdialog").getByRole("button", { name: "Unpublish paper" }).click();
       await expect(history).toContainText("Unpublished");
+      await page.goto("/admin/imports");
+      await expect(importRow.getByText("Unpublished", { exact: true })).toBeVisible();
       expect((await student.goto(question!))?.status()).toBe(404);
       await page.goto(`${url}?mode=publish`);
       await page.getByRole("button", { name: "Publish 2 questions" }).click();

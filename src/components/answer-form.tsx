@@ -1,5 +1,7 @@
 "use client";
 
+import { useActionToast } from "@/components/action-notifications";
+
 import { ArrowRight, Check, CircleCheck, RotateCcw, X } from "lucide-react";
 import Link from "next/link";
 import { useActionState, useEffect, useState, useTransition } from "react";
@@ -27,6 +29,7 @@ export function AnswerForm(props: Props) {
 
 function RankedRound({ id, revision, mode = "bank", options, prompts, retry, next, drillId, initialResult, importId, testSessionId }: Props & { retry: () => void }) {
   const [result, action, pending] = useActionState(drillId ? answerDrill.bind(null, drillId, id) : submitAnswer.bind(null, id, revision, mode), initialResult ?? {});
+  useActionToast(result, undefined, "The response could not be checked");
   return <form action={action} className="answer-form grid gap-3">
     <fieldset disabled={pending || Boolean(result.answer)}>
       <legend>{prompts ? "Match each prompt" : "Place items in order"}</legend>
@@ -40,7 +43,7 @@ function RankedRound({ id, revision, mode = "bank", options, prompts, retry, nex
       </Alert>
       <DetailedExplanation text={result.explanation} crops={result.explanationCrops} importId={importId} sessionId={testSessionId} open />
       <div className="form-actions">{!drillId && <Button type="button" variant="outline" onClick={retry}>Try again</Button>}
-        {next && <Button asChild><Link href={next}>Next question <ArrowRight /></Link></Button>}</div>
+        {next && <Button asChild><Link href={next} scroll={false}>Next question <ArrowRight /></Link></Button>}</div>
     </> : <Button type="submit" disabled={pending} className="justify-self-start">Check answer</Button>}
   </form>;
 }
@@ -71,7 +74,7 @@ function WrittenRound({ id, revision, interaction, mode = "bank", retry, next, d
       {descriptive && <p className="text-sm text-muted-foreground">Compare your response with the reference answer.</p>}
       <DetailedExplanation text={result.explanation} crops={result.explanationCrops} importId={importId} sessionId={testSessionId} open />
       <div className="form-actions">{!drillId && <Button type="button" variant="outline" onClick={retry}>Try again</Button>}
-        {next && <Button asChild><Link href={next}>Next question <ArrowRight /></Link></Button>}</div>
+        {next && <Button asChild><Link href={next} scroll={false}>Next question <ArrowRight /></Link></Button>}</div>
     </> : <Button type="submit" disabled={!ready || pending || !response.trim()} className="justify-self-start">{descriptive ? "Reveal reference answer" : "Check answer"}</Button>}
   </form>;
 }
@@ -81,6 +84,7 @@ function AnswerRound({ id, importId, testSessionId, revision, options, interacti
   useEffect(() => setReady(true), []);
   const [selected, select] = useState<string[]>(() => choiceIds(initialResult?.selected));
   const [result, action, pending] = useActionState(drillId ? answerDrill.bind(null, drillId, id) : submitAnswer.bind(null, id, revision, mode), initialResult ?? {});
+  useActionToast(result, undefined, "The response could not be checked");
   const answerIds = choiceIds(result.answer);
   const answers = options.filter((option) => answerIds.includes(option.id));
   const graded = answers.length > 0;
@@ -119,7 +123,7 @@ function AnswerRound({ id, importId, testSessionId, revision, options, interacti
     {immediate && !graded && <p className="mt-2 text-xs text-muted-foreground">Choose an option to check your answer.</p>}
     {(!immediate || graded) && <div className="form-actions">
       {graded
-        ? <>{!drillId && <Button type="button" variant="outline" size="sm" onClick={retry}><RotateCcw /> Try again</Button>}{next && <Button asChild><Link href={next}>Next question <ArrowRight /></Link></Button>}</>
+        ? <>{!drillId && <Button type="button" variant="outline" size="sm" onClick={retry}><RotateCcw /> Try again</Button>}{next && <Button asChild><Link href={next} scroll={false}>Next question <ArrowRight /></Link></Button>}</>
         : <Button type="submit" disabled={!selected.length || pending}><CircleCheck />{pending ? "Checking…" : "Check answer"}</Button>}
     </div>}
   </form>;

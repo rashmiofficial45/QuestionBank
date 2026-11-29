@@ -16,9 +16,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { isRanked } from "@/lib/ranked-answer";
 import { RankedFields, rankedLabels } from "@/components/ranked-fields";
 import { OptionContent } from "@/components/option-content";
+import { useActionToast } from "@/components/action-notifications";
 
 export function PracticeSetup({ papers, defaults }: { papers: { name: string }[]; defaults: { minutes: number; marks: number; penalty: "third" | "none" } }) {
   const [state, action, pending] = useActionState(startPractice, {});
+  useActionToast(state, undefined, "The test could not start");
   return <form action={action} className="grid max-w-lg gap-4">
     <label className="field">Paper<NativeSelect name="source" aria-label="Paper" defaultValue={papers.length === 1 ? papers[0].name : ""}>
       <NativeSelectOption value="">All published questions</NativeSelectOption>{papers.map(({ name }) => <NativeSelectOption key={name}>{name}</NativeSelectOption>)}
@@ -34,26 +36,45 @@ export function PracticeSetup({ papers, defaults }: { papers: { name: string }[]
 }
 
 export function TestTimer({ id, seconds, unanswered }: { id: string; seconds: number; unanswered: number }) {
+  const [state, action, pending] = useActionState(finishPractice.bind(null, id), {});
   const [remaining, setRemaining] = useState(seconds);
+  const [open, setOpen] = useState(false);
   const form = useRef<HTMLFormElement>(null);
-  const auto = useRef(false);
+  const submitted = useRef(false);
+  useActionToast(state, undefined, "The test could not be submitted");
+  function submit() {
+    if (submitted.current) return;
+    submitted.current = true;
+    setOpen(false);
+    form.current?.requestSubmit();
+  }
   useEffect(() => {
     const finishAt = Date.now() + seconds * 1000;
     const timer = setInterval(() => setRemaining(Math.max(0, Math.ceil((finishAt - Date.now()) / 1000))), 250);
     return () => clearInterval(timer);
   }, [seconds]);
   useEffect(() => {
-    if (!remaining && !auto.current) {
-      auto.current = true;
-      form.current?.requestSubmit();
-    }
+    if (!remaining) submit();
   }, [remaining]);
+  useEffect(() => {
+    if (state.error) submitted.current = false;
+  }, [state]);
   const show = `${String(Math.floor(remaining / 60)).padStart(2, "0")}:${String(remaining % 60).padStart(2, "0")}`;
   return <div className="flex flex-wrap items-center gap-3">
     <span className="flex items-center gap-2 text-sm tabular-nums" aria-label="Time remaining"><Timer size={16} />{show}</span>
-    <form action={finishPractice.bind(null, id)} ref={form} onSubmit={(event) => {
-      if (!auto.current && !window.confirm(`Submit this test? ${unanswered} unanswered.`)) event.preventDefault();
-    }}><Button type="submit">Submit test</Button></form>
+    <form action={action} ref={form} />
+    <AlertDialog open={open} onOpenChange={setOpen}>
+      <AlertDialogTrigger asChild><Button type="button" disabled={pending}>{pending ? "Submitting…" : "Submit test"}</Button></AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogTitle>Submit this test?</AlertDialogTitle>
+        <AlertDialogDescription>{unanswered ? `${unanswered} unanswered. You can review your answers after submitting.` : "You can review your answers after submitting."}</AlertDialogDescription>
+        <div className="flex justify-end gap-2">
+          <AlertDialogCancel asChild><Button type="button" variant="outline">Keep working</Button></AlertDialogCancel>
+          <Button type="button" onClick={submit}>Submit test</Button>
+        </div>
+      </AlertDialogContent>
+    </AlertDialog>
+    {state.error && <p role="alert" className="form-error">{state.error}</p>}
   </div>;
 }
 
@@ -62,14 +83,27 @@ export function TestOptions({ id, questionId, importId, options, interaction, pr
   response: TestResponse; answer?: ChoiceSelection | null; ended: boolean; prompts?: string[];
 }) {
   const [state, action, pending] = useActionState(saveResponse.bind(null, id, questionId), {});
+  useActionToast(state, undefined, "The test response could not be saved");
   const multiple = interaction === "multiple_choice";
   const prompt = interaction === "true_false" ? "Select True or False" : multiple ? "Select all correct answers" : "Select one answer";
   const [selectedIds, select] = useOptimistic(choiceIds(response.options ?? response.option), (_current, next: string[]) => next);
   const answerIds = choiceIds(answer);
   const written = isWritten(interaction);
   const ranked = isRanked(interaction);
-  return <form action={action} noValidate={ranked} className="test-options">
-    <fieldset disabled={ended || (pending && !multiple)} className="answer-form">
+  return <form action={action} noValidate={ranked} className="test-options" onSubmit={(event) => {
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    if (written || ranked || !(submitter instanceof HTMLButtonElement)) return;
+    const clearing = submitter.name === "selection" && submitter.value === "clear";
+    if (!clearing && submitter.name !== "option") return;
+    event.preventDefault();
+    if (!clearing && selectedIds.includes(submitter.value)) return;
+    const data = new FormData(event.currentTarget, submitter);
+    startTransition(() => {
+      select(clearing ? [] : [submitter.value]);
+      action(data);
+    });
+  }}>
+    <fieldset disabled={ended || (pending && (written || ranked))} className="answer-form">
       <legend>{ended ? "Answer review" : written ? "Enter your response" : prompt}</legend>
       {written ? <>
         <Textarea key={response.option} aria-label="Your response" name="option" defaultValue={response.option ?? ""}

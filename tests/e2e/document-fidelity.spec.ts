@@ -101,8 +101,23 @@ test("renders interactive cards in both themes, including structured tables and 
   await expect(optionB).toHaveAttribute("aria-pressed", "false");
   await page.keyboard.press("ArrowUp");
   await expect(optionA).toBeFocused();
-  await page.keyboard.press("Enter");
+  let releaseSave!: () => void;
+  const savePaused = new Promise<void>((resolve) => { releaseSave = resolve; });
+  const firstQuestionUrl = /\/practice\/[^/]+\?q=1$/;
+  await page.route(firstQuestionUrl, async (route) => {
+    if (route.request().method() === "POST") await savePaused;
+    await route.continue();
+  });
+  try {
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Saving…", { exact: true })).toBeVisible();
+    await expect(optionA).toHaveAttribute("aria-pressed", "true");
+    await expect(optionA).toBeEnabled();
+  } finally {
+    releaseSave();
+  }
   await expect(palette.getByRole("link", { name: "Question 1, answered", exact: true })).toBeVisible();
+  await page.unroute(firstQuestionUrl);
   await expect(page.getByText("Incorrect answer", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Mark for review" }).click();
   await expect(palette.getByRole("link", { name: "Question 1, answered, marked for review" })).toBeVisible();
@@ -128,8 +143,8 @@ test("renders interactive cards in both themes, including structured tables and 
   await page.reload();
   await expect(page.locator('button[name="option"][value="a"]')).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Maximize test" }).click();
-  page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "Submit test" }).click();
+  await page.getByRole("button", { name: "Submit test", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Submit test", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Test ended" })).toBeVisible();
   await expect(page.locator(".sidebar")).toBeHidden();
   const resultsUrl = page.url();
