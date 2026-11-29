@@ -231,6 +231,14 @@ def read_tables(page, words, add_lines=None):
     return tables, unresolved
 
 
+OCR_CHOICE = re.compile(r"^\(?([a-l])[.)]\s*", re.I)
+OCR_NUMBER = re.compile(r"^(?:Q(?:uestion)?\.?\s*)?(\d{1,3})[.):]", re.I)
+
+
+def markers(lines, pattern):
+    return {match[1].lower() for _, text in lines if (match := pattern.match(text))}
+
+
 def analyze_page(page, include_tables=True):
     lines = native_lines(page)
     # A digital masthead can be the only selectable text above an entire scanned body.
@@ -239,7 +247,7 @@ def analyze_page(page, include_tables=True):
     if lines:
         native_length = sum(len(text) for _, text in lines)
         # Broken font maps may return replacement characters even when the glyphs render.
-        replacements = sum(text.count("\ufffd") for _, text in lines)
+        replacements = sum(ch == "\ufffd" or "\ue000" <= ch <= "\uf8ff" for _, text in lines for ch in text)
         scan = replacements >= 3 and replacements * 5 >= native_length
         margin_text_only = all(center(box).y < page.cropbox.height * 0.16
                                or center(box).y > page.cropbox.height * 0.9 for box, _ in lines)
@@ -273,6 +281,18 @@ def analyze_page(page, include_tables=True):
     if not lines:
         pixmap, transform, groups = scan_page(page, 11)
         lines = scan_lines(groups.values())
+    if include_tables and not page.rotation:
+        # A sparse scan can return a heading while losing an entire block of choices.
+        labels = markers(lines, OCR_CHOICE)
+        if len(labels) < 2 and len(lines) < 16:
+            alternate = scan_page(page, 6)
+            recovered = scan_lines(alternate[2].values())
+            recovered_labels = markers(recovered, OCR_CHOICE)
+            numbers = markers(recovered, OCR_NUMBER)
+            if (len(recovered_labels) >= 2 and labels <= recovered_labels
+                    and numbers and markers(lines, OCR_NUMBER) <= numbers):
+                pixmap, transform, groups = alternate
+                lines = recovered
     if not include_tables and not any(KEY_ENTRY.search(text) for _, text in lines):
         # Small keys consisting of a single line may need uniform-block segmentation.
         candidate_pixmap, candidate_transform, candidate_groups = scan_page(page, 6)

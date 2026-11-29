@@ -55,5 +55,6 @@ export async function finishDrill(id: string) {
   const profileId = await getProfile();
   if (!profileId || !z.uuid().safeParse(id).success) return;
   await db.update(studyDrills).set({ submittedAt: new Date() }).where(and(eq(studyDrills.id, id), eq(studyDrills.profileId, profileId), isNull(studyDrills.submittedAt)));
+  revalidatePath("/progress");
   redirect(`/practice/drill/${id}?finished=1`);
 }

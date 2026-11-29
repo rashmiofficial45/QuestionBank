@@ -1,0 +1,50 @@
+.progress-dashboard { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-width: 0; }
+.progress-dashboard .study-heading { align-items: center; }
+.progress-dashboard .study-heading a { min-height: 44px; }
+.progress-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.progress-stat, .progress-insights, .progress-extra {
+  border: 1px solid var(--study-edge);
+  border-radius: 16px;
+  background: var(--paper);
+}
+.progress-stat { display: grid; align-content: start; gap: 7px; padding: clamp(12px, 1.6vw, 22px); }
+.progress-stat:first-child { background: var(--study-tint); }
+.progress-stat span { display: flex; align-items: center; gap: 7px; font-weight: 600; }
+.progress-stat svg { flex: none; color: var(--study-accent); }
+.progress-stat strong { font-size: clamp(25px, 3.2vw, 42px); line-height: 1.1; letter-spacing: -.045em; font-variant-numeric: tabular-nums; }
+.progress-stat p, .progress-insights p, .progress-extra dt { color: var(--muted-foreground); font-size: 13px; }
+.progress-insights { min-width: 0; padding: clamp(14px, 2vw, 24px); }
+.progress-insights > header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
+.progress-insights h2 { font-size: 22px; font-weight: 650; letter-spacing: -.03em; }
+.progress-range {
+  display: inline-flex; gap: 3px; padding: 3px; background: var(--study-glass);
+  border: 1px solid var(--study-edge); border-radius: 999px; box-shadow: inset 0 1px var(--study-glint);
+}
+.progress-range button { min-height: 44px; padding-inline: 12px; border-radius: 999px; font-weight: 600; }
+.progress-range button:hover { background: var(--muted); }
+.progress-range button[aria-pressed="true"] { background: var(--study-tint); color: var(--study-accent); }
+.progress-graphs { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, .76fr); gap: 12px; }
+.progress-graph { min-width: 0; border: 1px solid var(--study-edge); border-radius: 12px; padding: 14px; }
+.progress-graph h3 { font-size: 15px; font-weight: 650; }
+.progress-canvas { height: 177px; margin-top: 12px; }
+.progress-ring { position: relative; height: 132px; margin-block: 10px; }
+.progress-ring strong { position: absolute; inset: 0; display: grid; place-items: center; font-size: 25px; pointer-events: none; }
+.progress-outcomes dl, .progress-outcomes dl div { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.progress-outcomes dd, .progress-extra dd { font-weight: 650; }
+.progress-empty { min-height: 100px; display: grid; place-items: center; text-align: center; }
+.progress-insights details { margin-top: 12px; }
+.progress-dashboard summary { cursor: pointer; font-weight: 600; padding-block: 8px; }
+.progress-values { width: 100%; font-size: 13px; text-align: start; }
+.progress-values th, .progress-values td { padding: 8px; border-bottom: 1px solid var(--border); text-align: start; }
+.progress-extra { padding: 4px 16px; }
+.progress-extra dl { display: flex; flex-wrap: wrap; gap: 12px 24px; padding-block: 6px 14px; }
+@media (max-width: 1190px) { .progress-graphs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 720px) { .progress-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } .progress-graphs { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) { .progress-range { background: var(--paper); box-shadow: none; } }
+.progress-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.progress-legend span::before, .progress-outcomes dt::before {
+  content: ""; display: inline-block; width: .55em; height: .55em; margin-inline-end: .4em; border-radius: 50%; background: #267354;
+}
+.progress-legend span:last-child::before, .progress-outcomes dl div:last-child dt::before { background: #b8573c; }
+[data-theme="dark"] :is(.progress-legend span, .progress-outcomes dt)::before { background: #70cca4; }
+[data-theme="dark"] :is(.progress-legend span:last-child, .progress-outcomes dl div:last-child dt)::before { background: #e8a083; }

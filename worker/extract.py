@@ -2,6 +2,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 import re
+import unicodedata
 from contextlib import nullcontext
 
 import pymupdf as pdf
@@ -11,14 +12,13 @@ from pydantic import BaseModel
 
 from document_layout import analyze_page, center, Layout, read_scanned_columns
 from layout_cache import page_layout
-from detailed_answers import VISION_COPYRIGHT, VISION_TEST_CODE, read_detailed_answers, render_solution
+from detailed_answers import SECTION, VISION_COPYRIGHT, VISION_TEST_CODE, read_detailed_answers, render_solution
 
 
 QUESTION = re.compile(r"^(?:Q(?:uestion)?\.?\s*)?(\d{1,3})[.):](?:\s+|$)(.*)$", re.I)
 OCR_QUESTION = re.compile(r"^(?:Q(?:uestion)?\.?\s*)?(\d{1,3})[,.:)](?:\s+|$)(.*)$", re.I)
 OPTION = re.compile(r"^\(([A-Za-z])\)\s*(.*)$")
 GENERIC_OPTION = re.compile(r"^(?:\(([A-Za-z0-9]{1,4})\)\s*|([A-Za-z0-9]{1,4})[.)](?:\s+|$))(.*)$")
-SECTION = re.compile(r"^(?:section|part)\s+([a-z]|[ivx]{1,4}|\d{1,2})(?:\s*[:.\-–]\s*.*)?$", re.I)
 BOOKLET = re.compile(r"^(?:Test\s+)?Booklet(?:\s+(?:Series|Code|Variant))?\s*[:–-]?\s+([A-Z0-9]{1,4})\s*$", re.I)
 OPTIONS_HEADING = re.compile(r"^(?:options|choices)\s*:?$", re.I)
 PASSAGE = re.compile(r"^(?:passage|comprehension)\s+(?:for questions|questions)\s+(\d{1,3})\s*[-–]\s*(\d{1,3})\s*:?\s*(.*)$", re.I)
@@ -99,12 +99,18 @@ def read_layouts(doc, label, stage, *, include_tables=True, checkpoint=None):
     return layouts
 
 
+def question_heading(text, scanned):
+    # Explicit Q prefixes also occur without punctuation, e.g. "Q12 Which ...".
+    text = re.sub(r"^Q(?:uestion)?\.?\s*(\d{1,3})(?:\s*[.):]\s*|\s+)(?=\S)",
+                  r"\1. ", text, flags=re.I)
+    return (OCR_QUESTION if scanned else QUESTION).match(text)
+
+
 def column_margins(page, layout):
     if page.rotation:
         return None
     midpoint = page.rect.width / 2
-    pattern = OCR_QUESTION if layout.scanned else QUESTION
-    anchors = [box.x0 for box, text in layout.lines if pattern.match(text)]
+    anchors = [box.x0 for box, text in layout.lines if question_heading(text, layout.scanned)]
     left = min((x for x in anchors if x < midpoint), default=None)
     right = min((x for x in anchors if x >= midpoint), default=None)
     if left is None or right is None or right - left < page.rect.width * .32:
@@ -199,10 +205,44 @@ def read_key(layouts, booklet=None):
     return answers
 
 
+def resolve_boolean_labels(candidates, boolean_options):
+    return {frozenset(boolean_options.get(label, label) for label in candidate) if candidate else None
+            for candidate in candidates}
+
+
+def key_cell(value):
+    return bool(KEY_VALUE.fullmatch(value) or KEY_BOOLEAN.fullmatch(value) or special_option(value.strip("()")))
+
+
+def aligned_key_cells(lines):
+    """Read a labelled two-row grid whose cells are separate PDF text objects."""
+    rows = []
+    for box, value in sorted(lines, key=lambda cell: (center(cell[0]).y, cell[0].x0)):
+        if not rows or abs(center(box).y - center(rows[-1][0][0]).y) > 3:
+            rows.append([])
+        rows[-1].append((box, value))
+    entries = []
+    for upper, lower in zip(rows, rows[1:]):
+        upper = sorted(upper, key=lambda cell: cell[0].x0)
+        lower = sorted(lower, key=lambda cell: cell[0].x0)
+        if not (re.fullmatch(r"Q(?:uestion)?s?(?:\.?\s*Nos?)?[.:]?", upper[0][1], re.I)
+                and re.fullmatch(r"Ans(?:wer)?s?[.:]?", lower[0][1], re.I)):
+            continue
+        numbers, values = upper[1:], lower[1:]
+        if not numbers or len(numbers) != len(values):
+            continue
+        if all(re.fullmatch(r"\d{1,3}", n) and abs(center(nb).x - center(vb).x) <= 6
+               and key_cell(v)
+               for (nb, n), (vb, v) in zip(numbers, values)):
+            entries.extend((nb, f"{n}. {v}") for (nb, n), (_, v) in zip(numbers, values))
+    return entries
+
+
 def normalize_answer_rows(layouts):
     """Normalize Q prefixes and join adjacent number/answer cells on the same row."""
     normalized = []
     for layout in layouts:
+        cells = {tuple(box): text for box, text in aligned_key_cells(layout.lines)}
         lines = []
         pending_numbers = []
         for box, text in layout.lines:
@@ -216,12 +256,13 @@ def normalize_answer_rows(layouts):
                 row = re.fullmatch(r"(?:Ans(?:wer)?s?)[.:\s|]+(.+)", text, re.I)
                 if row:
                     values = row[1].replace("|", " ").split()
-                    if len(values) == len(pending_numbers) and all(KEY_VALUE.fullmatch(v) or KEY_BOOLEAN.fullmatch(v) for v in values):
+                    if len(values) == len(pending_numbers) and all(key_cell(v) for v in values):
                         lines.extend((box, f"{n}. {v}") for n, v in zip(pending_numbers, values))
                 pending_numbers = []
                 if row:
                     continue
             text = re.sub(r"^Q(?:uestion)?\.?\s*(?=\d{1,3}[.):])", "", text, flags=re.I)
+            text = cells.get(tuple(box), text)
             if number := re.fullmatch(r"(\d{1,3})[.):]?", text):
                 nearest = min(((right.x0, value) for right, value in layout.lines
                                if 1 <= right.x0 - box.x1 <= 120 and abs(right.y0 - box.y0) <= 4),
@@ -458,21 +499,41 @@ def build_blocks(stem, layouts):
     return blocks
 
 
+EXPLICIT_CODE = re.compile(
+    r"\b(?:test|paper|exam)\s+code\s*[:#-]?\s*"
+    r"(?P<code>[A-Z0-9]+(?:[ \t]*[-_/][ \t]*[A-Z0-9]+)*)[ \t]*$",
+    re.I,
+)
+
+
+def normalized_code(code):
+    # Retain all alphabetic components. Only separators, case and numeric padding vary.
+    return tuple(str(int(token)) if token.isdigit() else token.upper()
+                 for token in re.findall(r"[A-Za-z]+|[0-9]+", code))
+
+
 def cover_code(layouts, pattern):
     """Read an unambiguous code from either of the first two page headers."""
     codes = {}
+    explicit = {}
     for layout in layouts[:2]:
         header = []
         for box, text in sorted(layout.lines, key=lambda pair: (round(pair[0].y0, 1), pair[0].x0))[:24]:
+            text = unicodedata.normalize("NFKC", text).translate(str.maketrans("–—−", "---"))
             if COVER_BODY.match(text):
                 break
             if header and box.y0 - header[-1][0].y1 > max(30, box.height * 2):
                 header.clear()
             header.append((box, text))
             nearby = "\n".join(line for _, line in header[-3:])
+            if pattern is PAPER_CODE and (label := EXPLICIT_CODE.search(nearby)):
+                value = label["code"]
+                if any(c.isdigit() for c in value) and len(value) <= 32:
+                    explicit.setdefault(normalized_code(value), value)
             for match in pattern.finditer(nearby):
                 code = "".join(match[1].split())
                 codes.setdefault(int(code), code)
+    codes = explicit or codes
     return next(iter(codes.values())) if len(codes) == 1 else None
 
 
@@ -491,7 +552,7 @@ def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lam
         layouts = read_layouts(doc, "paper", stage, checkpoint=checkpoint)
         key_start = next((index for index, layout in enumerate(layouts[1:], 1)
                           if layout.lines and ANSWER_KEY_HEADING.fullmatch(layout.lines[0][1])), None)
-        embedded_key = layouts[key_start:] if key_start else []
+        embedded_key = normalize_answer_rows(layouts[key_start:]) if key_start else []
         if key_start:
             layouts = layouts[:key_start]
         cover = " ".join(text for _, text in layouts[0].lines)
@@ -514,9 +575,14 @@ def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lam
             pattern = VISION_TEST_CODE if vision_code else PAPER_CODE
             paper_code = cover_code(layouts, pattern)
             solution_code = cover_code(detailed_pages, pattern)
-            if paper_code and solution_code and int(paper_code) != int(solution_code):
+            if paper_code and solution_code and normalized_code(paper_code) != normalized_code(solution_code):
                 warn(f"Question paper: {paper_code}. Answers PDF: {solution_code}.")
-            detailed_layouts, detailed_solutions = read_detailed_answers(detailed_doc, detailed_pages, allow_key_only=answer_document is not None)
+            section_types = {text.split()[0].lower() for layout in layouts for _, text in layout.lines
+                             if SECTION.fullmatch(text)}
+            detailed_layouts, detailed_solutions = read_detailed_answers(
+                detailed_doc, detailed_pages, allow_key_only=answer_document is not None,
+                section_types=section_types,
+            )
             if answer_document:
                 detailed_layouts = normalize_answer_rows(detailed_layouts)
             detailed_key_scanned = any(layout.scanned and layout.lines for layout in detailed_layouts)
@@ -571,8 +637,7 @@ def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lam
             raise DocumentError("Document exceeds the text-processing limit.")
         anchors = defaultdict(list)
         for line in lines:
-            marker = OCR_QUESTION if layouts[line.page - 1].scanned else QUESTION
-            if not line.column and marker.match(line.text):
+            if not line.column and question_heading(line.text, layouts[line.page - 1].scanned):
                 anchors[line.page].append(line.box.x0)
         left = min((x for margin in anchors.values() for x in margin), default=0)
         page_left = {page: left if any(abs(x - left) <= 5 for x in margins) else min(margins)
@@ -591,8 +656,7 @@ def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lam
                 passages.append(active_passage)
                 current = None
                 continue
-            pattern = OCR_QUESTION if layouts[line.page - 1].scanned else QUESTION
-            match = pattern.match(line.text)
+            match = question_heading(line.text, layouts[line.page - 1].scanned)
             if polity:
                 margin = 304 if line.column else 28
             elif vision:
@@ -624,7 +688,9 @@ def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lam
         if not key and not detailed:
             global_issues.append("The answer key came from the combined PDF. Verify the answers before publishing.")
         if detailed_solutions:
-            if set(detailed_solutions) != {number for _, number in numbering}:
+            solution_numbers = set(detailed_solutions)
+            paper_numbers = set(numbering)
+            if solution_numbers - paper_numbers or (not answer_document and paper_numbers - solution_numbers):
                 global_issues.append("Detailed explanation numbering does not match the question paper.")
             if any(layout.scanned for layout in detailed_pages):
                 global_issues.append("Detailed answer headings were read using OCR. Verify the key and explanation crops.")
@@ -697,13 +763,15 @@ def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lam
             is_boolean = len(choices) == len(option_ids) == 2 and boolean_options.keys() == {"true", "false"}
             ambiguous_number = source in repeated
             candidates = set() if ambiguous_number else answers[source]
+            if is_boolean:
+                candidates = resolve_boolean_labels(candidates, boolean_options)
             detail_issues = []
             answer_crops = []
             if ambiguous_number:
                 detail_issues.append(f"Question {original_number} appears more than once in the same section. Its answer cannot be matched uniquely.")
             elif detailed_solutions:
-                matched = detailed_solutions.get(original_number, [])
-                solution = matched[0] if len(matched) == 1 and not section else None
+                matched = detailed_solutions.get(source, [])
+                solution = matched[0] if len(matched) == 1 else None
                 official = detailed_key.get(source, set())
                 if solution:
                     key_only = solution.explicit_label and not solution.explained and not solution.incomplete
@@ -712,6 +780,9 @@ def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lam
                     inline = official if solution.key_from_summary else read_key(
                         [type(key_layouts[0])([(pdf.Rect(), marker)], [])]
                     ).get(("", original_number), set())
+                    if is_boolean:
+                        official = resolve_boolean_labels(official, boolean_options)
+                        inline = resolve_boolean_labels(inline, boolean_options)
                     if detailed_key_scanned and not solution.key_from_summary:
                         allowed_labels = option_ids | (boolean_options.keys() if is_boolean else set())
                         official = {entry for entry in official if entry and entry.issubset(allowed_labels)}
@@ -725,15 +796,10 @@ def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lam
                         candidates = set()
                     if not key_only and (not solution.explained or not solution.crops or solution.incomplete):
                         detail_issues.append("The detailed explanation region needs verification.")
-                else:
+                elif matched or not answer_document:
                     detail_issues.append("No unique detailed explanation was mapped to this question.")
                     candidates = set()
 
-            if is_boolean:
-                candidates = {
-                    frozenset(boolean_options.get(label, label) for label in candidate) if candidate else None
-                    for candidate in candidates
-                }
             selected = next(iter(candidates)) if len(candidates) == 1 else None
             interaction = "true_false" if is_boolean else "single_choice"
             answer = None

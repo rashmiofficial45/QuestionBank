@@ -18,3 +18,13 @@ export function searchTerms(query: string, headline: string | null) {
   const matched = headline?.matchAll(/\u0001([^\u0002]+)\u0002/g);
   return [...new Set([query, ...(matched ? Array.from(matched, (part) => part[1]) : [])])].filter(Boolean);
 }
+
+export const STUDY_LIST_PAGE_SIZE = 10;
+export const RECENT_ATTEMPT_LIMIT = 50;
+
+export function studyListPage(requested: unknown, total: number) {
+  const pageCount = Math.ceil(total / STUDY_LIST_PAGE_SIZE);
+  const page = typeof requested === "string" && /^\d+$/.test(requested) ? Number(requested) : 1;
+  const current = Math.max(1, Math.min(page, pageCount));
+  return { page: current, pageCount, offset: (current - 1) * STUDY_LIST_PAGE_SIZE };
+}

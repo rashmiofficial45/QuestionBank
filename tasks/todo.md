@@ -25,6 +25,10 @@ These section numbers follow the 38-section brief. The six implementation phases
 | 9. High-fidelity parsing | Verified Polity profile, multi-page and clear mixed-column reading order, source regions, alphabetic/numeric/Roman choices, and geometry-backed merged tables. |
 | 10. Question formats | Supported formats include image and equation choices. Automatic extraction of arbitrary diagrams, graphs, shared passages, and formulas remains limited. |
 
+- [x] Match section-specific detailed answers, read aligned two-row answer grids and compact question headings, and compare alphanumeric paper codes with advisory mismatch warnings.
+
+- [x] Preserve keyed answers on sheets with selected explanations, match out-of-order explanations by question number, and verify explicit Boolean, numeric, and Roman answers against the printed choices.
+
 ## 1. Working MVP preview
 
 - [x] Search and browse published questions, submit an answer, and retain anonymous progress. Verified through the browser against PostgreSQL.

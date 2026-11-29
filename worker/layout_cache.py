@@ -13,7 +13,7 @@ def page_layout(directory, label, index, analyze):
     if directory is None:
         return analyze()
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path = directory / f"layout-v3-{label}-{index}.json"
+    path = directory / f"layout-v4-{label}-{index}.json"
     try:
         record = json.loads(path.read_text())
         return Layout(

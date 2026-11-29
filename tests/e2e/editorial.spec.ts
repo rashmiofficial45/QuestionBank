@@ -56,6 +56,8 @@ test("publishes rich choices and reveals the imported explanation after answerin
   await expect(page.getByText(explanation)).toHaveCount(0);
   await page.getByRole("button", { name: /A. Circle diagram/ }).click();
   await expect(page.getByText("Correct answer", { exact: true })).toBeVisible();
+  await expect(page.getByText(explanation)).toBeHidden();
+  await page.locator("summary").filter({ hasText: /explanation/i }).click();
   await expect(page.getByText(explanation)).toBeVisible();
   if (process.env.PREVIEW_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.PREVIEW_SCREENSHOT_DIR, "rich-choices.png") });
   await page.goto("/practice");

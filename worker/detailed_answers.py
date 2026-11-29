@@ -8,24 +8,30 @@ import pymupdf as pdf
 from diagnostics import DocumentError
 
 
+SECTION = re.compile(r"^(?:section|part)\s+([a-z]|[ivx]{1,4}|\d{1,2})(?:\s*[:.\-–]\s*.*)?$", re.I)
 QUESTION_HEADING = re.compile(r"^Q(?:uestion)?\s*(\d{1,3})\s*[.):]?$", re.I)
 OCR_QUESTION_HEADING = re.compile(r"^Q\s*([0-9IlOS]{1,3})\s*[.):]$")
 OCR_DIGITS = str.maketrans({"I": "1", "l": "1", "O": "0", "S": "5"})
-ANSWER_HEADING = re.compile(r"^(?:Correct\s+)?Ans(?:wer)?\.?\s*[:=–—-]\s*(?:option\s+)?(.*?)$", re.I)
+ANSWER_PREFIX = r"(?:correct\s+)?ans(?:wer)?\.?\s*(?:[:=–—-]|\bis\b\s*:?)\s*(?:options?\s+)?"
+ANSWER_HEADING = re.compile(rf"^{ANSWER_PREFIX}(.*?)$", re.I)
 EXPLANATION_HEADING = re.compile(r"^(?:Detailed\s+)?Explanation\s*:", re.I)
 KEY_TITLE = re.compile(r"\banswer\s+key\s*:?\s*$", re.I)
 KEY_CONTEXT = re.compile(r"^(?:(?:test\s+)?booklet|section|part)\b", re.I)
 INLINE_TITLE = re.compile(r"^answers\s*(?:&|and)\s*explanations$", re.I)
 INLINE_LABEL = r"(?:\([A-L]\)|[A-L])"
 INLINE_HEADING = re.compile(rf"^Q(?:uestion)?\s*(\d{{1,3}})[.)]\s+({INLINE_LABEL}(?:\s*(?:,|&|\+|\band\b)\s*{INLINE_LABEL})*)$", re.I)
+# Wider labels are accepted only after an explicit answer marker.
+ANSWER_TOKEN = r"(?:true|false|viii|vii|iii|ii|iv|vi|ix|[ivx]|[A-L]|[1-9][0-9]?)"
+ANSWER_LABEL = rf"(?:\(\s*{ANSWER_TOKEN}\s*\)|{ANSWER_TOKEN})"
 LABELED_ENTRY = re.compile(
-    rf"^(?:Q(?:uestion)?\.?\s*)?(\d{{1,3}})[.):\s-]+(?:correct\s+)?ans(?:wer)?\.?\s*[:=–—-]\s*"
-    rf"(?:option\s+)?({INLINE_LABEL}(?:\s*(?:,|&|\+|\band\b)\s*{INLINE_LABEL})*)"
+    rf"^(?:Q(?:uestion)?\.?\s*)?(\d{{1,3}})[.):\s-]+{ANSWER_PREFIX}"
+    rf"({ANSWER_LABEL}(?:\s*(?:,|&|\+|\band\b)\s*{ANSWER_LABEL})*)"
     r"(?:\s*[.;–—-]?\s*Explanation\s*:\s*(.+))?$", re.I,
 )
 EXPLANATION_TITLE = re.compile(r"^(?:detailed\s+|answer\s+)?explanations\s*:?$", re.I)
 NUMBERED_EXPLANATION = re.compile(r"^(?:Explanation\s+(\d{1,3})\s*[:.]|(?:Q(?:uestion)?\s*)?(\d{1,3})[.):]\s*Explanation\s*:)", re.I)
 NUMBERED_ENTRY = re.compile(r"^(?:Q(?:uestion)?\s*)?(\d{1,3})[.):](?:\s+.*)?$", re.I)
+SOLUTION_BOUNDARIES = (QUESTION_HEADING, INLINE_HEADING, LABELED_ENTRY, NUMBERED_EXPLANATION, EXPLANATION_TITLE, SECTION)
 VISION_TEST_CODE = re.compile(r"\btest\s*[-–—]\s*(\d{4,6})\b", re.I)
 VISION_COPYRIGHT = re.compile(r"^Copyright\s+©\s+by\s+Vision\s+IAS\b", re.I)
 
@@ -43,9 +49,10 @@ class Solution:
     inline: bool = False
     key_from_summary: bool = False
     explicit_label: bool = False
+    section: str = ""
 
 
-def read_detailed_answers(doc, layouts, *, allow_key_only=False):
+def read_detailed_answers(doc, layouts, *, allow_key_only=False, section_types=()):
     """Return key lines before the first solution and unambiguous question regions."""
     beginnings = []
     inline_format = any(INLINE_TITLE.fullmatch(text) for _, text in layouts[0].lines)
@@ -53,12 +60,16 @@ def read_detailed_answers(doc, layouts, *, allow_key_only=False):
     inline_margin = None
     explanation_margin = None
     separate_section = False
+    section = ""
     for index, layout in enumerate(layouts):
         lines = sorted(layout.lines, key=lambda pair: (round(pair[0].y0, 1), pair[0].x0))
         if not lines:
             continue
         left = min(box.x0 for box, _ in lines)
         for position, (box, text) in enumerate(lines):
+            if (section_heading := SECTION.fullmatch(text)) and text.split()[0].lower() in section_types:
+                section = section_heading[1].casefold()
+                continue
             if EXPLANATION_TITLE.fullmatch(text):
                 separate_section = True
                 continue
@@ -66,28 +77,28 @@ def read_detailed_answers(doc, layouts, *, allow_key_only=False):
                       if region.y0 - box.y0 <= 80]
             heading = INLINE_HEADING.fullmatch(text)
             body = bool(nearby and nearby[0][0].y0 - box.y0 <= 35 and
-                        not INLINE_HEADING.fullmatch(nearby[0][1]) and
+                        not any(pattern.match(nearby[0][1]) for pattern in SOLUTION_BOUNDARIES) and
                         re.search(r"\b[A-Za-z]{2,}\s+[A-Za-z]{2,}\b", nearby[0][1]))
             labeled = LABELED_ENTRY.fullmatch(text)
             if labeled:
                 beginnings.append(Solution(int(labeled[1]), index + 1, box.y0, labeled[2].lower(),
-                                           explained=bool(labeled[3]), inline=True, explicit_label=True))
+                                           explained=bool(labeled[3]), inline=True, explicit_label=True, section=section))
                 continue
             if heading and (inline_format or (allow_key_only and body)):
                 if inline_margin is None:
                     inline_margin = box.x0
                 if abs(box.x0 - inline_margin) <= 5:
-                    beginnings.append(Solution(int(heading[1]), index + 1, box.y0, heading[2].lower(), inline=True))
+                    beginnings.append(Solution(int(heading[1]), index + 1, box.y0, heading[2].lower(), inline=True, section=section))
                 continue
             if explicit := NUMBERED_EXPLANATION.match(text):
-                beginnings.append(Solution(int(explicit[1] or explicit[2]), index + 1, box.y0, explained=True, key_from_summary=True))
+                beginnings.append(Solution(int(explicit[1] or explicit[2]), index + 1, box.y0, explained=True, key_from_summary=True, section=section))
                 continue
             if (separate_section and (numbered := NUMBERED_ENTRY.fullmatch(text))
                     and not any(ANSWER_HEADING.fullmatch(value) for _, value in nearby[:2])):
                 if explanation_margin is None:
                     explanation_margin = box.x0
                 if abs(box.x0 - explanation_margin) <= 5:
-                    beginnings.append(Solution(int(numbered[1]), index + 1, box.y0, explained=True, key_from_summary=True))
+                    beginnings.append(Solution(int(numbered[1]), index + 1, box.y0, explained=True, key_from_summary=True, section=section))
                     continue
             match = QUESTION_HEADING.fullmatch(text)
             scanned_match = OCR_QUESTION_HEADING.fullmatch(text) if layout.scanned and not match else None
@@ -97,9 +108,13 @@ def read_detailed_answers(doc, layouts, *, allow_key_only=False):
             explained = False
             has_answer_heading = False
             for offset, (_, value) in enumerate(nearby):
-                if QUESTION_HEADING.fullmatch(value):
+                if any(pattern.match(value) for pattern in SOLUTION_BOUNDARIES):
                     break
                 if marker := ANSWER_HEADING.fullmatch(value):
+                    if has_answer_heading:
+                        # Multiple answer lines can be corrections or competing keys.
+                        answer = ""
+                        break
                     has_answer_heading = True
                     answer = marker[1]
                     if not answer and offset + 1 < len(nearby):
@@ -118,7 +133,7 @@ def read_detailed_answers(doc, layouts, *, allow_key_only=False):
                 answer = re.sub(r"^\(?(?:¢c?|c¢)\)?$", "c", answer)
             key_from_summary = allow_key_only and not has_answer_heading and (explained or body)
             beginnings.append(Solution(int(digits), index + 1, box.y0, answer, explained or key_from_summary,
-                                       alternate_number=alternate, key_from_summary=key_from_summary))
+                                       alternate_number=alternate, key_from_summary=key_from_summary, section=section))
 
     if not beginnings:
         if allow_key_only:
@@ -146,10 +161,12 @@ def read_detailed_answers(doc, layouts, *, allow_key_only=False):
         re.match(r"^(?:Q(?:uestion)?\.?\s*)?\d{1,3}(?:[.):\s]|$)|^(?:Q(?:uestion)?s?(?:\s*Nos?)?)[.:\s|]+\d", text, re.I)
         for layout in key_layouts for _, text in layout.lines
     ):
-        key_layouts = [type(layouts[0])(
-            [(pdf.Rect(), f"{solution.number}. {solution.answer}") for solution in keyed_solutions],
-            [], any(layouts[solution.page - 1].scanned for solution in keyed_solutions),
-        )]
+        lines = []
+        for solution in keyed_solutions:
+            if solution.section:
+                lines.append((pdf.Rect(), f"Section {solution.section}"))
+            lines.append((pdf.Rect(), f"{solution.number}. {solution.answer}"))
+        key_layouts = [type(layouts[0])(lines, [], any(layouts[s.page - 1].scanned for s in keyed_solutions))]
     solutions = defaultdict(list)
     cover = " ".join(text for _, text in layouts[0].lines)
     sample_profile = (
@@ -203,7 +220,7 @@ def read_detailed_answers(doc, layouts, *, allow_key_only=False):
                 if not has_text and not has_image:
                     continue
             current.crops.append(dict(page=page_number, bounds=(0, top, bounds.width, bottom)))
-        solutions[current.number].append(current)
+        solutions[(current.section, current.number)].append(current)
     return key_layouts, solutions
 
 

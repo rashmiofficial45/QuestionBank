@@ -711,3 +711,104 @@ def test_horizontal_key_cannot_be_overridden_by_conflicting_solution(tmp_path):
     [(_, _, content, issues)] = extract(paper, None, answer_document=key)
     assert content["answer"] is None
     assert any("disagree" in issue for issue in issues)
+
+
+def test_sections_restart_in_detailed_answers(tmp_path):
+    paper, key = tmp_path / "paper.pdf", tmp_path / "key.pdf"
+    make_pdf(paper, ["Section A", "Q1 Which fruit is red?", "(a) Apple", "(b) Banana",
+                     "Section B", "Question 1:Which fruit is yellow?", "(a) Apple", "(b) Banana"])
+    make_pdf(key, ["Section A", "1. Answer: A. Explanation: Apples are red.",
+                   "Section B", "1. Answer: B. Explanation: Bananas are yellow."])
+    rows = extract(paper, None, tmp_path, answer_document=key)
+    assert [row[2]["answer"] for row in rows] == ["a", "b"]
+    assert all(row[2]["explanationCrops"] for row in rows)
+
+
+@pytest.mark.parametrize("identifier,warnings", [("gs_02/B", []), ("GS-02-A", ["Question paper: GS-2/B. Answers PDF: GS-02-A."])])
+def test_alphanumeric_codes(tmp_path, identifier, warnings):
+    paper, key = tmp_path / "paper.pdf", tmp_path / "key.pdf"
+    make_pdf(paper, ["Paper Code: GS-2/B", "Q1 Choose a colour.", "(a) Red", "(b) Blue"])
+    make_pdf(key, ["Exam Code:", identifier, "1. B"])
+    messages = []
+    rows = extract(paper, None, answer_document=key, warn=messages.append)
+    assert rows[0][2]["answer"] == "b"
+    assert messages == warnings
+
+
+@pytest.mark.parametrize("last_x,expected", [(190, ["b", "a"]), (155, [None, None])])
+def test_detached_horizontal_key_cells(tmp_path, last_x, expected):
+    paper, key = tmp_path / "paper.pdf", tmp_path / "key.pdf"
+    make_pdf(paper, ["1. First question.", "(a) One", "(b) Two", "2. Second question.", "(a) One", "(b) Two"])
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        for x, y, value in [(40, 60, "Q. No."), (110, 60, "1"), (190, 60, "2"),
+                            (40, 85, "Answers"), (110, 85, "B"), (last_x, 85, "A")]:
+            page.insert_text((x, y), value)
+        doc.save(key)
+    rows = extract(paper, None, answer_document=key)
+    assert [row[2]["answer"] for row in rows] == expected
+
+
+@pytest.mark.parametrize("original,expected", [("1. Choose a colour.", "(b) Blue"), ("2. Other question.", "2. Other question.")])
+def test_sparse_question_ocr_recovers_choices_without_dropping_questions(monkeypatch, original, expected):
+    import document_layout as layout
+
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=100, height=100)
+        pix = page.get_pixmap(colorspace=pymupdf.csGRAY)
+        def scan(page, mode):
+            lines = [original] if mode == 3 else ["1. Choose a colour.", "(a) Red", "(b) Blue"]
+            groups = {i: [layout.Word(pymupdf.Rect(5, i * 15, 90, i * 15 + 10), value)]
+                      for i, value in enumerate(lines)}
+            return pix, pymupdf.Matrix(1, 1), groups
+        monkeypatch.setattr(layout, "scan_page", scan)
+        result = layout.analyze_page(page)
+    assert result.lines[-1][1] == expected
+
+
+@pytest.mark.parametrize("scanned", [False, True])
+def test_partial_explanations_in_reverse_order_keep_key_only_answers(tmp_path, scanned):
+    paper, answers = tmp_path / "paper.pdf", tmp_path / "answers.pdf"
+    make_pdf(paper, [line for n in range(1, 4) for line in (f"{n}. Choose one.", "(a) Red", "(b) Blue")])
+    make_pdf(answers, ["Answer Key", "Q1. A", "Q2. B", "Q3. B", "Detailed explanations",
+                       "Explanation 3: Blue for the third question.", "Explanation 1: Red for the first."])
+    if scanned:
+        raster = tmp_path / "scanned-answers.pdf"
+        scan(answers, raster)
+        answers = raster
+    rows = extract(paper, None, tmp_path, answer_document=answers)
+    assert [row[2]["answer"] for row in rows] == ["a", "b", "b"]
+    assert [bool(row[2].get("explanationCrops")) for row in rows] == [True, False, True]
+    assert not any("numbering" in issue for *_, issues in rows for issue in issues)
+
+
+@pytest.mark.parametrize("summary,expected", [("B", "b"), ("A", None)])
+def test_labeled_boolean_compared_with_printed_choice(tmp_path, summary, expected):
+    paper, answers = tmp_path / "paper.pdf", tmp_path / "answers.pdf"
+    make_pdf(paper, ["1. Two is even.", "(a) False", "(b) True"])
+    make_pdf(answers, ["Answer Key", f"1. {summary}", "Q1. Correct answer is True. Explanation: Two is even."])
+    [(_, _, draft, issues)] = extract(paper, None, tmp_path, answer_document=answers)
+    assert draft["answer"] == expected
+    assert bool(draft["explanationCrops"])
+    assert any("disagree" in flag for flag in issues) == (expected is None)
+
+
+@pytest.mark.parametrize("labels,answer,expected", [
+    (["1", "2", "3"], "options (2) and (3)", ["2", "3"]),
+    (["i", "ii", "iii"], "option (iii)", "iii"),
+])
+def test_explicit_answer_matches_original_labels(tmp_path, labels, answer, expected):
+    paper, answers = tmp_path / "paper.pdf", tmp_path / "answers.pdf"
+    make_pdf(paper, ["1. Choose from the list.", "Options:", *(f"({label}) Choice {label}" for label in labels)])
+    make_pdf(answers, [f"1. Answer is {answer}. Explanation: See the worked solution."])
+    [(_, _, draft, _)] = extract(paper, None, tmp_path, answer_document=answers)
+    assert draft["answer"] == expected
+    assert draft["explanationCrops"]
+
+
+def test_unexplained_question_with_conflicting_key_and_double_answer_line(tmp_path):
+    paper, answers = tmp_path / "paper.pdf", tmp_path / "answers.pdf"
+    make_pdf(paper, ["1. First question.", "(a) Red", "(b) Blue", "2. Second question.", "(a) Red", "(b) Blue"])
+    make_pdf(answers, ["Answer Key", "1. A", "1. B", "2. B", "Q2.", "Answer: A", "Answer: B", "Explanation: Check source."])
+    rows = extract(paper, None, tmp_path, answer_document=answers)
+    assert [row[2]["answer"] for row in rows] == [None, None]

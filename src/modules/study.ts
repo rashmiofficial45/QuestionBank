@@ -1,3 +1,4 @@
+import { STUDY_LIST_PAGE_SIZE, studyListPage } from "@/lib/study-controls";
 import { and, desc, eq, ilike, isNull, or, sql } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { z } from "zod";
@@ -108,7 +109,7 @@ export async function bookmarkIds() {
   return new Set(id ? (await db.select({ id: bookmarks.questionId }).from(bookmarks).where(eq(bookmarks.profileId, id))).map(({ id }) => id) : []);
 }
 
-export async function studyHistory() {
+export async function studyHistory(offset: number, limit: number) {
   const id = await getProfile();
   if (!id) return [];
   return db.select({
@@ -116,7 +117,7 @@ export async function studyHistory() {
     source: questions.source, subject: questions.subject, slug: questions.slug, number: questions.number,
   }).from(attempts).innerJoin(questions, eq(attempts.questionId, questions.id))
     .leftJoin(practiceSessions, eq(attempts.sessionId, practiceSessions.id))
-    .where(eq(attempts.profileId, id)).orderBy(desc(attempts.createdAt), desc(attempts.id)).limit(20);
+    .where(eq(attempts.profileId, id)).orderBy(desc(attempts.createdAt), desc(attempts.id)).limit(limit).offset(offset);
 }
 
 export async function progress() {
@@ -135,11 +136,15 @@ export async function progress() {
   return { ...result, saved: saved.count };
 }
 
-export async function savedQuestions() {
+export async function savedQuestions(requestedPage: unknown) {
   const id = await getProfile();
-  if (!id) return [];
-  return db.select(listing).from(bookmarks).innerJoin(questions, eq(bookmarks.questionId, questions.id))
-    .where(and(eq(bookmarks.profileId, id), activeQuestion)).orderBy(desc(bookmarks.createdAt)).limit(100);
+  if (!id) return { ...studyListPage(requestedPage, 0), items: [] };
+  const predicate = and(eq(bookmarks.profileId, id), activeQuestion);
+  const base = db.select(listing).from(bookmarks).innerJoin(questions, eq(bookmarks.questionId, questions.id))
+    .where(predicate);
+  const pagination = studyListPage(requestedPage, await db.$count(base.as("saved_questions")));
+  const items = await base.orderBy(desc(bookmarks.createdAt), questions.id).limit(STUDY_LIST_PAGE_SIZE).offset(pagination.offset);
+  return { ...pagination, items };
 }
 
 export async function questionBySlug(slug: string) {
@@ -151,16 +156,30 @@ export async function nextQuestion(source: string, number: number) {
     .orderBy(questions.number).limit(1))[0];
 }
 
-export async function revisionQueue(profileId: string) {
+function revisionQuestions(profileId: string) {
   const latest = db.selectDistinctOn([attempts.questionId], {
     questionId: attempts.questionId, correct: attempts.correct, missedAt: attempts.createdAt,
   }).from(attempts).where(eq(attempts.profileId, profileId))
     .orderBy(attempts.questionId, desc(attempts.createdAt), desc(attempts.id)).as("latest_attempt");
-  return db.select({ ...listing, missedAt: sql<Date | null>`coalesce(${studyRevision.createdAt}, ${latest.missedAt})`, manuallyMarked: sql<boolean>`${studyRevision.questionId} is not null` })
+  const missedAt = sql<Date | null>`coalesce(${studyRevision.createdAt}, ${latest.missedAt})`;
+  const base = db.select({ ...listing, missedAt: missedAt.as("missed_at"), manuallyMarked: sql<boolean>`${studyRevision.questionId} is not null`.as("manually_marked") })
     .from(questions).leftJoin(latest, eq(questions.id, latest.questionId))
     .leftJoin(studyRevision, and(eq(studyRevision.questionId, questions.id), eq(studyRevision.profileId, profileId)))
-    .where(and(activeQuestion, or(eq(latest.correct, false), sql`${studyRevision.questionId} is not null`)))
-    .orderBy(sql`coalesce(${studyRevision.createdAt}, ${latest.missedAt}) desc`, questions.id).limit(100);
+    .where(and(activeQuestion, or(eq(latest.correct, false), sql`${studyRevision.questionId} is not null`)));
+  return { base, missedAt };
+}
+
+export async function revisionQueue(profileId: string) {
+  const { base, missedAt } = revisionQuestions(profileId);
+  return base.orderBy(desc(missedAt), questions.id).limit(2);
+}
+
+export async function revisionPage(profileId: string | null, requestedPage: unknown) {
+  if (!profileId) return { ...studyListPage(requestedPage, 0), items: [] };
+  const { base, missedAt } = revisionQuestions(profileId);
+  const pagination = studyListPage(requestedPage, await db.$count(base.as("revision_questions")));
+  const items = await base.orderBy(desc(missedAt), questions.id).limit(STUDY_LIST_PAGE_SIZE).offset(pagination.offset);
+  return { ...pagination, items };
 }
 
 export async function topicPerformance(profileId: string) {
