@@ -62,14 +62,14 @@ function WrittenRound({ id, inline, revision, interaction, mode = "bank", retry,
   }}>
     <label className="field">Your response
       <Textarea name="option" aria-label="Your response" value={response} onChange={(event) => setResponse(event.target.value)}
-        inputMode={interaction === "numeric" ? "decimal" : undefined} rows={descriptive ? 5 : 2} maxLength={8000}
+        rows={descriptive ? 5 : 2} maxLength={8000}
         disabled={!ready} readOnly={Boolean(result.answer)} required />
     </label>
     {result.error && <p className="form-error" role="alert">{result.error}</p>}
     {result.answer ? <>
       <Alert className={descriptive ? undefined : `answer-result ${result.correct ? "answer-correct" : "answer-incorrect"}`}>
         <AlertTitle>{descriptive || result.correct === undefined ? "Reference answer" : result.correct ? "Correct answer" : "Incorrect answer"}</AlertTitle>
-        <AlertDescription className="whitespace-pre-wrap">{result.answer}</AlertDescription>
+        <AlertDescription className="whitespace-pre-wrap">{typeof result.answer === "string" && !descriptive ? result.answer.replaceAll(" || ", " or ") : result.answer}</AlertDescription>
       </Alert>
       {descriptive && <p className="text-sm text-muted-foreground">Compare your response with the reference answer.</p>}
       <DetailedExplanation text={result.explanation} crops={result.explanationCrops} importId={importId} sessionId={testSessionId} open={!inline} />

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { choiceIds } from "./choice-selection";
-import { isWritten, normalizeWritten } from "./written-answer";
+import { isWritten, validWrittenAnswer } from "./written-answer";
 import { isRanked } from "./ranked-answer";
 
 export const textStyles = ["paragraph", "heading", "passage", "quote", "code", "equation", "ordered_list", "unordered_list"] as const;
@@ -116,8 +116,8 @@ export function publicationIssues(content: Content): string[] {
   const issues = [];
   if (!content.blocks.some((block) => block.type !== "source_crop")) issues.push("Provide question text.");
   if (isWritten(content.interaction)) {
-    if (typeof content.answer !== "string" || !normalizeWritten(content.interaction, content.answer)) {
-      issues.push(content.interaction === "numeric" ? "Provide a valid decimal answer." : "Provide a reference answer.");
+    if (typeof content.answer !== "string" || !validWrittenAnswer(content.interaction, content.answer)) {
+      issues.push(content.interaction === "numeric" ? "Provide a valid number, range, or tolerance." : "Provide a reference answer.");
     }
     return issues;
   }

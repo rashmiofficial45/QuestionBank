@@ -107,8 +107,8 @@ export function TestOptions({ id, questionId, importId, options, interaction, pr
       <legend>{ended ? "Answer review" : written ? "Enter your response" : prompt}</legend>
       {written ? <>
         <Textarea key={response.option} aria-label="Your response" name="option" defaultValue={response.option ?? ""}
-          rows={3} inputMode={interaction === "numeric" ? "decimal" : undefined} maxLength={8000} />
-        {ended && typeof answer === "string" && <p className="mt-2 whitespace-pre-wrap text-sm"><strong>Expected answer</strong> {answer}</p>}
+          rows={3} maxLength={8000} />
+        {ended && typeof answer === "string" && <p className="mt-2 whitespace-pre-wrap text-sm"><strong>Expected answer</strong> {interaction === "descriptive" ? answer : answer.replaceAll(" || ", " or ")}</p>}
         {!ended && <Button className="mt-2" type="submit" name="selection" value="written">Save response</Button>}
       </> : ranked ? <>
         <RankedFields key={response.options?.join(",")} options={options} prompts={prompts} selected={selectedIds} />

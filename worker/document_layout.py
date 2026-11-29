@@ -54,9 +54,9 @@ def native_lines(page):
     return lines
 
 
-def scan_page(page, psm, clip=None):
+def scan_page(page, psm, clip=None, *, dpi=240):
     # Cap total raster dimensions, even when a PDF specifies an unusually large page.
-    zoom = min(240 / 72, 3200 / max(page.rect.width, page.rect.height))
+    zoom = min(dpi / 72, 3200 / max(page.rect.width, page.rect.height))
     pixmap = page.get_pixmap(matrix=pdf.Matrix(zoom, zoom), alpha=False, colorspace=pdf.csGRAY, clip=clip)
     try:
         result = subprocess.run(
@@ -187,7 +187,13 @@ def merged_grid(physical):
 def read_tables(page, words, add_lines=None):
     if add_lines is not None and len(add_lines) < 6:
         return [], []
-    result = page.find_tables(use_layout=False, paths=[] if add_lines is not None else None, add_lines=add_lines)
+    # White, unstroked rectangles behind text have no visible grid edges.
+    paths = [] if add_lines is not None else [
+        path for path in page.get_drawings()
+        if not (path["type"] == "f" and path["fill"] in ((1.0,), (1.0, 1.0, 1.0))
+                and len(path["items"]) == 1 and path["items"][0][0] == "re"
+                and path["rect"].height < 18)]
+    result = page.find_tables(use_layout=False, paths=paths, add_lines=add_lines)
     grids = raster_grids(result.cells) if add_lines is not None else (
         (pdf.Rect(table.bbox), [row.cells for row in table.rows]) for table in result.tables
     )
@@ -237,6 +243,28 @@ OCR_NUMBER = re.compile(r"^(?:Q(?:uestion)?\.?\s*)?(\d{1,3})[.):]", re.I)
 
 def markers(lines, pattern):
     return {match[1].lower() for _, text in lines if (match := pattern.match(text))}
+
+
+def verify_choice_labels(page, lines):
+    """Re-read a suspect printed label at its coordinates before using it."""
+    previous = ""
+    for i, (box, text) in enumerate(lines):
+        valid = OCR_CHOICE.match(text)
+        if valid:
+            previous = valid[1].lower()
+            continue
+        suspect = re.match(r"^\([a-z0-9]{1,3}\)\s+(.+)$", text, re.I)
+        if previous and previous < "l" and suspect:
+            clip = (box + (-3, -2, 3, 2)) * page.rotation_matrix
+            _, _, groups = scan_page(page, 7, clip=clip, dpi=160)
+            again = " ".join(value for _, value in scan_lines(groups.values()))
+            match = re.fullmatch(r"\(([a-l])\)\s+(.+)", again, re.I)
+            if (match and ord(match[1].lower()) == ord(previous) + 1
+                    and match[2].casefold() == suspect[1].casefold()):
+                previous = match[1].lower()
+                lines[i] = box, f"({previous}) {suspect[1]}"
+                continue
+        previous = ""
 
 
 def analyze_page(page, include_tables=True):
@@ -303,6 +331,8 @@ def analyze_page(page, include_tables=True):
             sum(len(text) for _, text in candidate_lines) > sum(len(text) for _, text in lines)
         ):
             pixmap, transform, groups, lines = candidate_pixmap, candidate_transform, candidate_groups, candidate_lines
+    if include_tables:
+        verify_choice_labels(page, lines)
     words = [word for group in groups.values() for word in group]
     tables, unresolved = [], []
     if include_tables:

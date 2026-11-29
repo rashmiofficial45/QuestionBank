@@ -812,3 +812,561 @@ def test_unexplained_question_with_conflicting_key_and_double_answer_line(tmp_pa
     make_pdf(answers, ["Answer Key", "1. A", "1. B", "2. B", "Q2.", "Answer: A", "Answer: B", "Explanation: Check source."])
     rows = extract(paper, None, tmp_path, answer_document=answers)
     assert [row[2]["answer"] for row in rows] == [None, None]
+
+
+def test_spaced_instruction_cover_and_same_margin_statements(tmp_path):
+    paper, key = tmp_path / "paper.pdf", tmp_path / "answers.pdf"
+    with pymupdf.open() as doc:
+        for lines in [
+            ["DO  NOT OPEN THIS  TEST BOOKLET", "I N S T R U C T I O N S",
+             "1. Check your roll number.", "2. This booklet contains 2 items."],
+            ["Q.1) Consider the statements.", "1. Delhi", "2. Goa", "a) One", "b) Two",
+             "Q.2) Pick a colour.", "a) Blue", "b) Red"],
+        ]:
+            page = doc.new_page()
+            for i, text in enumerate(lines):
+                page.insert_text((70, 75 + 20 * i), text)
+        doc.save(paper)
+    make_pdf(key, ["Q.1)", "Ans) b", "Exp) Two places."])
+    rows = extract(paper, None, answer_document=key)
+    assert [(n, page, content["answer"]) for n, page, content, _ in rows] == [(1, 2, "b"), (2, 2, None)]
+    assert [item["text"] for block in rows[0][2]["blocks"] if block["type"] == "statements"
+            for item in block["items"]] == ["Delhi", "Goa"]
+
+
+def test_actual_forumias_411211(tmp_path):
+    folder = os.getenv("FORUM_FIXTURE_DIR")
+    if not folder:
+        pytest.skip("Set FORUM_FIXTURE_DIR to the 411211 PDFs.")
+    paper = next(Path(folder).glob("*411211-QP-Eng.pdf"))
+    key = next(Path(folder).glob("*411211-Sol-Eng.pdf"))
+    import re
+    with pymupdf.open(key) as doc:
+        printed = re.findall(r"(?im)^Q\.(\d+)\)\s*Ans\)\s*([a-d])\b", "\n".join(p.get_text() for p in doc))
+    assert len(printed) == 100
+    rows = extract(paper, None, tmp_path, answer_document=key)
+    assert [(n, c["answer"]) for n, _, c, _ in rows] == [(int(n), a.lower()) for n, a in printed]
+    assert [n for n, *_ in rows] == list(range(1, 101))
+    assert all(not issues for *_, issues in rows)
+    assert all(block["type"] != "table" for block in rows[34][2]["blocks"])
+    assert "liberty is embedded" in str(rows[34][2]["blocks"])
+    for _, page, content, _ in rows:
+        assert page >= 2
+        assert [o["id"] for o in content["options"]] == list("abcd")
+        assert all((tmp_path / crop["file"]).is_file() for crop in content["explanationCrops"])
+        assert "Forum Learning Centre:" not in str(content)
+
+
+def test_general_instructions_and_question_share_first_page(tmp_path):
+    paper, key = tmp_path / "paper.pdf", tmp_path / "key.pdf"
+    make_pdf(paper, ["Instructions to candidates", "1. Check your roll number.", "2. Use black ink.",
+                     "1. Consider the following:", "1. Delhi", "2. Goa", "(a) Both", "(b) Neither"])
+    make_pdf(key, ["1. B"])
+    [(_, page, content, _)] = extract(paper, key)
+    assert page == 1 and content["answer"] == "b"
+    assert "Consider the following" in str(content) and "Goa" in str(content)
+    assert "black ink" not in str(content)
+
+
+def test_actual_prefit_geography(tmp_path):
+    directory = os.getenv("PREFIT_FIXTURE_DIR")
+    if not directory:
+        pytest.skip("Set PREFIT_FIXTURE_DIR to the Geography paper and solutions.")
+    paper, key = sorted(Path(directory).glob("*Prefit*Test 01*.pdf"), reverse=True)
+    from document_layout import native_lines
+    import re
+    with pymupdf.open(key) as doc:
+        bold_choices = [match[1].lower() for page in doc for block in page.get_text("dict")["blocks"]
+                        for line in block.get("lines", []) for span in line["spans"]
+                        if span["flags"] & 16 and (match := re.fullmatch(r"\(([a-d])\)", span["text"].strip(), re.I))]
+    rows = extract(paper, None, tmp_path, answer_document=key)
+    assert [n for n, *_ in rows] == list(range(1, 51))
+    assert [c["answer"] for _, _, c, _ in rows] == bold_choices
+    assert all(not issues for *_, issues in rows)
+    for _, page, content, _ in rows:
+        assert page >= 3 and [o["id"] for o in content["options"]] == list("abcd")
+        assert "SIA-A-GS" not in str(content)
+        assert all((tmp_path / crop["file"]).exists() for crop in content["explanationCrops"])
+
+
+def test_instruction_examples_are_excluded_from_both_documents(tmp_path):
+    paper, answers = tmp_path / "paper.pdf", tmp_path / "answers.pdf"
+    with pymupdf.open() as doc:
+        for lines in [
+            ["GEOGRAPHY", "Important instructions for candidates", "1. Use blue ink.", "Sample question:",
+             "Q1. Which box should you shade?", "(a) Left", "(b) Right"],
+            ["2. Use the separate answer sheet.", "1. Which river crosses the equator?",
+             "(a) Amazon", "(b) Thames", "2. Which is an ocean?", "(a) Pacific", "(b) Nile"],
+            ["Space for rough work", "Write calculations here."],
+        ]:
+            page = doc.new_page()
+            for i, line in enumerate(lines):
+                page.insert_text((40, 50 + i * 20), line)
+        doc.save(paper)
+    make_pdf(answers, ["Instructions", "Example:", "1. B", "Final answer key", "1. A", "2. A"])
+    for kwargs in ({"key": answers}, {"key": None, "answer_document": answers}):
+        rows = extract(paper, **kwargs)
+        assert [(n, page, c["answer"]) for n, page, c, _ in rows] == [(1, 2, "a"), (2, 2, "a")]
+        assert "calculations" not in str(rows)
+        assert "blue ink" not in str(rows) and "shade" not in str(rows)
+
+
+def test_instruction_only_document_with_a_sample_does_not_create_drafts(tmp_path):
+    from diagnostics import DocumentError
+    paper, key = tmp_path / "paper.pdf", tmp_path / "answers.pdf"
+    make_pdf(paper, ["Directions for candidates", "1. Use a pencil.", "Worked example",
+                     "1. Which box should you shade?", "(a) Left", "(b) Right"])
+    make_pdf(key, ["1. A"])
+    with pytest.raises(DocumentError, match="start of the exam"):
+        extract(paper, key)
+
+
+def test_instruction_section_can_precede_numeric_choices(tmp_path):
+    paper, key = tmp_path / "paper.pdf", tmp_path / "answers.pdf"
+    make_pdf(paper, ["Guidelines", "1. Read carefully.", "Questions begin",
+                     "1. Which is a river?", "(1) Amazon", "(2) Pacific"])
+    make_pdf(key, ["1. 1"])
+    [(n, _, content, _)] = extract(paper, key)
+    assert n == 1 and content["answer"] == "1"
+    assert "Read carefully" not in str(content)
+
+
+def test_image_only_exam_with_sample_and_geography_cover(tmp_path):
+    paper, key = tmp_path / "scan.pdf", tmp_path / "key.pdf"
+    with pymupdf.open() as scans:
+        for lines in [
+            ["GEOGRAPHY", "INSTRUCTIONS", "1. Read these instructions carefully.", "Sample question:",
+             "1. Which box should you mark?", "(a) Left", "(b) Right"],
+            ["Test questions", "1. Which river crosses the equator?", "(a) Amazon", "(b) Thames"],
+        ]:
+            with pymupdf.open() as original:
+                page = original.new_page()
+                for i, line in enumerate(lines):
+                    page.insert_text((55, 60 + 26 * i), line, fontsize=14)
+                scans.new_page().insert_image(page.rect, pixmap=page.get_pixmap(dpi=240))
+        scans.save(paper)
+    make_pdf(key, ["Instructions", "Sample question:", "1. B", "Official answer key", "1. A"])
+    stages = []
+    [(number, page, content, _)] = extract(paper, key, stage=stages.append)
+    assert (number, page, content["answer"]) == (1, 2, "a")
+    assert "Read cover subject · Geography" in stages
+    assert "equator" in str(content) and "mark?" not in str(content)
+
+
+@pytest.mark.parametrize("prompt,bold,conclusion,expected", [
+    ("Select all that apply.", "ac", "", ["a", "c"]),
+    ("Which options are correct?", "", "Therefore, options (c) and (a) are correct.", ["a", "c"]),
+    ("Which options are correct?", "abc", "Correct answers: A, B, and C.", ["a", "b", "c"]),
+    ("Select all that apply.", "a", "Hence options A and C are correct.", None),
+    ("Which option is correct?", "ac", "", None),
+    ("Select all that apply.", "ac", "Correct answers: A or C.", None),
+    ("Which option is correct?", "", "Therefore option (b) is correct.", "b"),
+])
+def test_worked_multi_select(tmp_path, prompt, bold, conclusion, expected):
+    paper, key = tmp_path / "paper.pdf", tmp_path / "answers.pdf"
+    lines = ["1. " + prompt, "(a) First", "(b) Second", "(c) Third"]
+    make_pdf(paper, lines)
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        for i, line in enumerate([*lines, "EXPLANATION:", conclusion or "See the marked choices above."]):
+            heavy = line.startswith("(") and line[1] in bold
+            page.insert_text((40, 50 + i * 20), line, fontname="hebo" if heavy else "helv")
+        doc.save(key)
+    [(_, _, content, issues)] = extract(paper, None, answer_document=key)
+    assert content["answer"] == expected
+    if isinstance(expected, list):
+        assert content["interaction"] == "multiple_choice"
+    if expected is None:
+        assert "Missing or conflicting official answer." in issues
+
+
+def test_plural_answer_heading_with_oxford_comma(tmp_path):
+    paper, key = tmp_path / "paper.pdf", tmp_path / "answers.pdf"
+    make_pdf(paper, ["1. Select all correct options.", "(a) First", "(b) Second", "(c) Third"])
+    make_pdf(key, ["1. Correct answers: C, A, and B"])
+    [(_, _, content, _)] = extract(paper, None, answer_document=key)
+    assert content["answer"] == ["a", "b", "c"]
+
+
+def test_key_missing_one_of_requested_choices(tmp_path):
+    paper, key = tmp_path / "paper.pdf", tmp_path / "key.pdf"
+    make_pdf(paper, ["1. Select exactly two correct options.", "(a) First", "(b) Second", "(c) Third"])
+    make_pdf(key, ["1. C"])
+    [(_, _, content, issues)] = extract(paper, key)
+    assert content["interaction"] == "multiple_choice"
+    assert content["answer"] is None
+    assert any("asks for 2 selections" in issue for issue in issues)
+
+
+def test_powerup_native_questions_and_key_after_scanned_cover(tmp_path):
+    directory = os.getenv("POWERUP_FIXTURE_DIR")
+    if not directory:
+        pytest.skip("Set POWERUP_FIXTURE_DIR to the V8801 PDFs.")
+    import re
+    paper = next(Path(directory).glob("*V8801*QP.pdf"))
+    key = next(Path(directory).glob("*V8801*Explain*.pdf"))
+    with pymupdf.open(key) as doc:
+        printed = {int(n): v for n, v in re.findall(r"(?m)^\s*(\d+)\.\s*\(([a-d])\)\s*$", doc[1].get_text())}
+        detailed = {int(n): v for n, v in re.findall(r"Q(\d+)\.\s*Answer:\s*\(?([a-d])\b",
+                    "\n".join(page.get_text() for page in doc), re.I)}
+    rows = extract(paper, None, tmp_path, answer_document=key)
+    assert len(rows) == len(printed) == len(detailed) == 100
+    assert [n for n, *_ in rows] == list(range(1, 101))
+    for n, _, content, issues in rows:
+        assert not issues, (n, issues)
+        assert printed[n] == detailed[n] == content["answer"]
+        assert [o["id"] for o in content["options"]] == list("abcd")
+        assert all("PowerUp Prelims" not in o["text"] for o in content["options"])
+        assert content["explanationCrops"]
+    assert rows[49][2]["options"][-1]["text"] == "All the four"
+
+
+def test_rankforge_grid_and_printed_answer_key(tmp_path):
+    directory = os.getenv("FORUM_FIXTURE_DIR")
+    if not directory or not list(Path(directory).glob("*431104-QP*")):
+        pytest.skip("Set FORUM_FIXTURE_DIR to the RankForge 431104 PDFs.")
+    import re
+    paper = next(Path(directory).glob("*431104-QP*"))
+    key = next(Path(directory).glob("*431104-Answerkey*"))
+    with pymupdf.open(key) as doc:
+        printed = {int(n): v.lower() for n, v in re.findall(r"(?m)^\s*(\d+)\s*\n\s*([A-D])\s*$", doc[0].get_text())}
+    rows = extract(paper, None, tmp_path, answer_document=key)
+    assert len(rows) == len(printed) == 60
+    for n, _, content, issues in rows:
+        assert not issues and content["answer"] == printed[n]
+        assert [o["id"] for o in content["options"]] == list("abcd")
+        assert "Forum Learning Centre:" not in str(content)
+
+
+def test_native_camp_pt01_table_parts_do_not_restart_numbering(tmp_path):
+    import re
+    directory = os.getenv("CAMP_2026_FIXTURE_DIR")
+    if not directory:
+        pytest.skip("Set CAMP_2026_FIXTURE_DIR to the 2026 PT-01 paper and explanations.")
+    folder = Path(directory)
+    paper, key = folder / "Prelims CAMP PT-01 - QP.pdf", folder / "CAMP-PT-01-Explanation.pdf"
+    with pymupdf.open(key) as doc:
+        printed = {int(n): v for n, v in re.findall(r"(?m)^\s*(\d+)\.\s*\(([a-d])\)\s*$", doc[1].get_text())}
+        detailed = {int(n): v for n, v in re.findall(r"(?im)^\s*Q\s*(\d+)\.\s*Answer:\s*([a-d])\b",
+                    "\n".join(page.get_text() for page in doc))}
+    rows = extract(paper, None, tmp_path, answer_document=key)
+    assert [n for n, *_ in rows] == list(range(1, 51))
+    for n, _, c, issues in rows:
+        assert not issues and "sourceLabel" not in c
+        assert c["answer"] == printed[n] == detailed[n]
+        assert [o["id"] for o in c["options"]] == list("abcd")
+        assert c["explanationCrops"]
+    table = next(b for b in rows[15][2]["blocks"] if b["type"] == "table")
+    assert [row[1] for row in table["rows"]] == ["Part X", "Part XII", "Part XIX"]
+
+
+@pytest.mark.parametrize("explanation,expected", [("b", "b"), ("a", None)])
+def test_reprinted_question_explicit_answer_across_pages(tmp_path, explanation, expected):
+    paper, key = tmp_path / "paper.pdf", tmp_path / "key.pdf"
+    lines = ["Q.1) Which option is correct?", "a) First", "b) Second"]
+    make_pdf(paper, lines)
+    with pymupdf.open() as doc:
+        doc.new_page().insert_text((40, 50), "\n".join(lines))
+        doc.new_page().insert_text((40, 50), f"Ans) b\nExp) Option {explanation} is the correct answer.")
+        doc.save(key)
+    [(_, _, content, issues)] = extract(paper, None, tmp_path, answer_document=key)
+    assert content["answer"] == expected
+    assert content["explanationCrops"][0]["page"] == 2
+    if expected is None:
+        assert "Missing or conflicting official answer." in issues
+
+
+def test_sfg_reprinted_solutions(tmp_path):
+    directory = os.getenv("SFG_FIXTURE_DIR")
+    if not directory:
+        pytest.skip("Set SFG_FIXTURE_DIR to the SFG 331101 question paper and solutions.")
+    import re
+    paper, key = (Path(directory) / f"SFG-FRC-2026-Test-1_331101-{suffix}.pdf" for suffix in ("QP", "Sol"))
+    with pymupdf.open(key) as doc:
+        source = "\n".join(page.get_text() for page in doc)
+    printed = re.findall(r"(?im)^Ans\) ([a-d])\s*$", source)
+    confirmed = re.findall(r"(?im)^Exp\) option ([a-d]) is the correct answer", source)
+    assert len(printed) == 60 and printed == confirmed
+    rows = extract(paper, None, tmp_path, answer_document=key)
+    assert [n for n, *_ in rows] == list(range(1, 61))
+    for number, _, content, issues in rows:
+        assert not issues
+        assert content["answer"] == printed[number - 1]
+        assert [o["id"] for o in content["options"]] == list("abcd")
+        assert content["explanationCrops"]
+
+
+@pytest.mark.parametrize("printed", ["Rome", "B. Rome", "(B) Rome"])
+def test_reprinted_answer_wording_and_partial_key(tmp_path, printed):
+    paper, key = tmp_path / "questions.pdf", tmp_path / "solutions.pdf"
+    first = ["Question 1 Which city is in Italy?", "a) Paris", "b) Rome"]
+    second = ["Question 2 Which city is in France?", "a) Lyon", "b) Milan"]
+    make_pdf(paper, first + second)
+    make_pdf(key, first + ["Answer:", printed, "Explanation: Rome is in Italy."])
+    rows = extract(paper, None, answer_document=key)
+    assert len(rows) == 2
+    assert rows[0][2]["answer"] == "b" and rows[0][3] == []
+    assert rows[1][2]["answer"] is None
+    assert "Missing or conflicting official answer." in rows[1][3]
+
+
+@pytest.mark.parametrize("paper_choices,key_choices,answer", [
+    (["Rome", "Paris"], ["Paris", "Rome"], "b"),
+    (["Paris", "Rome"], ["Paris", "Milan"], "Milan"),
+    (["Rome", "Rome"], ["Rome", "Rome"], "Rome"),
+    (["Paris", "Rome"], ["Paris", "Rome"], "A. Rome"),
+])
+def test_inconsistent_or_ambiguous_reprinted_choices(tmp_path, paper_choices, key_choices, answer):
+    paper, key = tmp_path / "questions.pdf", tmp_path / "solutions.pdf"
+    prompt = "Q1: Which city is in Italy?"
+    def question(choices):
+        return [prompt, *(f"{label}) {name}" for label, name in zip("ab", choices))]
+    make_pdf(paper, question(paper_choices))
+    make_pdf(key, question(key_choices) + [f"Answer: {answer}", "Explanation: See the map."])
+    [(_, _, content, issues)] = extract(paper, None, answer_document=key)
+    assert content["answer"] is None and issues
+
+
+def test_mixed_reprinted_and_short_solutions_have_separate_boundaries(tmp_path):
+    paper, key = tmp_path / "paper.pdf", tmp_path / "solutions.pdf"
+    first = ["Q.1) Which city is in Italy?", "a) Paris", "b) Rome"]
+    make_pdf(paper, first + ["Q.2) Which city is in France?", "a) Lyon", "b) Milan"])
+    make_pdf(key, first + ["Answer: Rome", "Explanation: See the map.",
+                           "Q2.", "Answer: A", "Explanation: Lyon is in France."])
+    rows = extract(paper, None, answer_document=key)
+    assert [content["answer"] for _, _, content, _ in rows] == ["b", "a"]
+    assert rows[0][3] == []
+
+
+@pytest.mark.parametrize("rows", [
+    ["Which city is in France? (A) Lima (B) Paris (C) Rome (D) Oslo"],
+    ["Which city is in France?", "A. Lima    B. Paris", "C. Rome    D. Oslo"],
+])
+def test_compact_choices_after_instructions(tmp_path, rows):
+    paper, key = tmp_path / "q.pdf", tmp_path / "key.pdf"
+    make_pdf(paper, ["Instructions", "1. Fill in the booklet code.", "Questions begin",
+                     "Question No. 1: " + rows[0], *rows[1:],
+                     "Q. No. 2: Which is in Norway?", "(a) Rome", "(b) Oslo"])
+    make_pdf(key, ["1. B", "2. B"])
+    items = extract(paper, key)
+    assert [n for n, *_ in items] == [1, 2]
+    first = items[0][2]
+    assert first["blocks"][0]["text"] == "Which city is in France?"
+    assert [c["text"] for c in first["options"]] == ["Lima", "Paris", "Rome", "Oslo"]
+    assert [c["answer"] for _, _, c, _ in items] == ["b", "b"]
+
+
+def test_table_row_labels_stay_with_the_prompt(tmp_path):
+    paper, key = tmp_path / "q.pdf", tmp_path / "key.pdf"
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((40, 50), "1. Inspect this table.")
+        for x in (36, 170, 330):
+            page.draw_line((x, 65), (x, 140))
+        for y in (65, 90, 115, 140):
+            page.draw_line((36, y), (330, y))
+        for i, cells in enumerate([("Item", "Location"), ("1. Harbour", "A. Coast"),
+                                   ("2. Summit", "B. Mountain")]):
+            for x, cell in zip((40, 174), cells):
+                page.insert_text((x, 80 + 25 * i), cell)
+        page.insert_text((40, 162), "Which pairing is correct?")
+        page.insert_text((40, 182), "A. First only")
+        page.insert_text((40, 202), "B. Both")
+        doc.save(paper)
+    make_pdf(key, ["1. B"])
+    [(_, _, c, _)] = extract(paper, key)
+    assert [o["text"] for o in c["options"]] == ["First only", "Both"]
+    assert c["answer"] == "b"
+    table = next(b for b in c["blocks"] if b["type"] == "table")
+    assert table["rows"] == [["1. Harbour", "A. Coast"], ["2. Summit", "B. Mountain"]]
+
+
+def test_inline_references_inside_a_real_choice(tmp_path):
+    paper, key = tmp_path / "q.pdf", tmp_path / "key.pdf"
+    make_pdf(paper, ["1. Which instruction is complete?",
+                     "(a) Read clause (b) before clause (c) of the charter.",
+                     "(b) Read the preamble.", "(c) Read the appendix."])
+    make_pdf(key, ["1. A"])
+    [(_, _, c, _)] = extract(paper, key)
+    assert [o["id"] for o in c["options"]] == list("abc")
+    assert c["options"][0]["text"] == "Read clause (b) before clause (c) of the charter."
+
+
+def test_shared_case_spans_only_its_numbered_questions(tmp_path):
+    paper, key = tmp_path / "paper.pdf", tmp_path / "key.pdf"
+    make_pdf(paper, ["Instructions", "1. Use a black pen.", "Questions begin",
+                     "Case study (Questions 1 to 2): Survey results",
+                     "The town recorded twice as many cyclists as drivers.",
+                     "Q1. Which group is larger?", "(a) Cyclists", "(b) Drivers",
+                     "Q2. What is the ratio?", "(a) Two to one", "(b) Three to one",
+                     "Q3. Which city is coastal?", "(a) Lima", "(b) Cusco"])
+    make_pdf(key, ["1. A", "2. A", "3. A"])
+    items = extract(paper, key)
+    assert [n for n, *_ in items] == [1, 2, 3]
+    for number, _, c, _ in items:
+        passages = [b["text"] for b in c["blocks"] if b.get("style") == "passage"]
+        assert passages == (["Survey results\nThe town recorded twice as many cyclists as drivers."] if number <= 2 else [])
+        assert "black pen" not in str(c)
+
+
+def test_scanned_compact_choices_match_printed_positions(tmp_path):
+    native, paper, key = (tmp_path / f"{name}.pdf" for name in ("original", "scanned", "answers"))
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((40, 60), "1. Which city is in France?", fontsize=16)
+        page.insert_text((40, 95), "(a) Lima (b) Paris (c) Rome (d) Oslo", fontsize=16)
+        doc.save(native)
+    scan(native, paper)
+    make_pdf(key, ["1. B"])
+    [(_, _, c, issues)] = extract(paper, key)
+    assert [o["text"] for o in c["options"]] == ["Lima", "Paris", "Rome", "Oslo"]
+    assert c["answer"] == "b" and any("OCR" in issue for issue in issues)
+
+
+def test_noisy_packed_scan_requires_review(tmp_path):
+    native, paper, key = (tmp_path / f"{name}.pdf" for name in ("original", "scanned", "answers"))
+    make_pdf(native, ["1. Which city is in France?", "A. Lima   B. Paris   C. Rome   D. Oslo"])
+    scan(native, paper)
+    make_pdf(key, ["1. B"])
+    [(_, _, c, issues)] = extract(paper, key)
+    assert any("OCR" in issue for issue in issues)
+    if len(c["options"]) < 2:
+        assert c["answer"] is None and "Option boundaries need review." in issues
+
+
+def test_optional_row_ocr_failure_preserves_first_pass(monkeypatch):
+    import extract as worker
+    from diagnostics import DocumentError
+
+    def unavailable(*args, **kwargs):
+        raise DocumentError("OCR timed out")
+
+    monkeypatch.setattr(worker, "scan_page", unavailable)
+    with pymupdf.open() as doc:
+        doc.new_page()
+        row = worker.Line(1, 0, pymupdf.Rect(40, 60, 290, 80), "(a) Lima (b) Paris (c) Rome")
+        assert worker.split_compact_choices(row, doc, set(), True) == [row]
+
+
+@pytest.mark.parametrize("cue,labels", [
+    (["Answer choices:"], ["A.", "B.", "C."]),
+    (["Select the correct answer using the code", "given below:"], ["(a)", "(b)", "(c)"]),
+    (["Which of the statements above are correct?"], ["A)", "B)", "C)"]),
+])
+def test_lettered_statements_are_distinct_from_answer_choices(tmp_path, cue, labels):
+    paper, key = tmp_path / "paper.pdf", tmp_path / "solutions.pdf"
+    statements = ["Q1. Consider the following statements:", "(a) A river flows east.", "(b) A lake lies north."]
+    choices = [f"{label} {text}" for label, text in zip(
+        labels, ["Statement A only", "Statement B only", "Both statements"],
+    )]
+    make_pdf(paper, statements + cue + choices)
+    make_pdf(key, statements + cue + choices + ["Answer: Both statements", "Explanation: Both are true."])
+
+    [(_, _, content, issues)] = extract(paper, None, tmp_path, answer_document=key)
+
+    assert [c["text"] for c in content["options"]] == [
+        "Statement A only", "Statement B only", "Both statements",
+    ]
+    assert "A river flows east." in str(content["blocks"])
+    assert "A lake lies north." in str(content["blocks"])
+    assert content["answer"] == "c"
+    assert content["explanationCrops"]
+    assert not issues
+
+
+def test_duplicate_choice_labels_without_a_clear_boundary_leave_answer_unresolved(tmp_path):
+    paper, key = tmp_path / "paper.pdf", tmp_path / "key.pdf"
+    make_pdf(paper, ["1. Choose a response.", "(a) First", "(b) Second", "(a) Third", "(b) Fourth"])
+    make_pdf(key, ["1. B"])
+
+    [(_, _, content, issues)] = extract(paper, key)
+
+    assert content["answer"] is None
+    assert "Option boundaries need review." in issues
+
+
+def test_duplicate_choices_in_reprinted_solution_cannot_supply_an_answer(tmp_path):
+    paper, key = tmp_path / "paper.pdf", tmp_path / "solutions.pdf"
+    question = ["Q1. Pick the best response.", "(a) First", "(b) Second"]
+    make_pdf(paper, question)
+    make_pdf(key, question + ["(a) Third", "(b) Fourth", "Answer: B", "Explanation: Fourth."])
+
+    [(_, _, content, issues)] = extract(paper, None, answer_document=key)
+
+    assert content["answer"] is None
+    assert any("disagree" in issue for issue in issues)
+
+
+@pytest.mark.parametrize("prefix", ["Q", ""])
+def test_shared_passage_keeps_table_structure_and_source_page(tmp_path, prefix):
+    paper, key = tmp_path / "paper.pdf", tmp_path / "key.pdf"
+    with pymupdf.open() as doc:
+        passage = doc.new_page()
+        passage.insert_text((40, 40), "Data set for questions 1 to 2: Use the survey below.")
+        for x in (36, 170, 330):
+            passage.draw_line((x, 65), (x, 140))
+        for y in (65, 90, 115, 140):
+            passage.draw_line((36, y), (330, y))
+        for index, (group, count) in enumerate([("Group", "Count"), ("1. Cyclists", "18"), ("2. Drivers", "9")]):
+            passage.insert_text((40, 80 + 25 * index), group)
+            passage.insert_text((174, 80 + 25 * index), count)
+        questions = doc.new_page()
+        for index, text in enumerate([f"{prefix}1. Which group is larger?", "(a) Cyclists", "(b) Drivers",
+                                      f"{prefix}2. How many drivers?", "(a) Nine", "(b) Eighteen",
+                                      f"{prefix}3. Which city is coastal?", "(a) Lima", "(b) Cusco"]):
+            questions.insert_text((40, 40 + 20 * index), text)
+        doc.save(paper)
+    make_pdf(key, ["1. A", "2. A", "3. A"])
+
+    items = extract(paper, key)
+    assert [number for number, *_ in items] == [1, 2, 3]
+    for number, page, content, _ in items:
+        assert page == 2 and content["answer"] == "a"
+        shared_tables = [block for block in content["blocks"] if block["type"] == "table"]
+        regions = [source["page"] for source in content["sourceRegions"]]
+        if number <= 2:
+            table, = shared_tables
+            assert table["headers"] == ["Group", "Count"]
+            assert table["rows"] == [["1. Cyclists", "18"], ["2. Drivers", "9"]]
+            assert regions == [2, 1]
+        else:
+            assert not shared_tables
+            assert regions == [2]
+
+
+def test_unlabeled_restart_uses_exact_reprinted_question(tmp_path):
+    paper, key = tmp_path / "paper.pdf", tmp_path / "solutions.pdf"
+    first = ["Q1. Which number is even?", "(a) Two", "(b) Three"]
+    second = ["Q1. Which number is odd?", "(a) Two", "(b) Three"]
+    make_pdf(paper, first + second)
+    # Deliberately put the answer book in a different order.
+    make_pdf(key, second + ["Answer: B", "Explanation: Three is odd." ] +
+             first + ["Answer: A", "Explanation: Two is even."])
+    rows = extract(paper, None, answer_document=key)
+    assert [c["answer"] for _, _, c, _ in rows] == ["a", "b"]
+    assert [c["sourceLabel"] for _, _, c, _ in rows] == ["Question 1 · Occurrence 1", "Question 1 · Occurrence 2"]
+
+
+def test_unlabeled_restart_with_number_only_key_remains_unanswered(tmp_path):
+    paper, key = tmp_path / "paper.pdf", tmp_path / "key.pdf"
+    first = ["Q1. Which number is even?", "(a) Two", "(b) Three"]
+    second = ["Q1. Which number is odd?", "(a) Two", "(b) Three"]
+    make_pdf(paper, first + second)
+    make_pdf(key, ["1. A", "1. B"])
+    rows = extract(paper, key)
+    assert len(rows) == 2 and all(c["answer"] is None for _, _, c, _ in rows)
+
+
+def test_imports_explicit_written_and_numeric_answer_rules(tmp_path):
+    paper, key = tmp_path / "paper.pdf", tmp_path / "key.pdf"
+    make_pdf(paper, ["Q1. Numerical answer: Calculate the distance.",
+                     "Q2. Short answer: Name the country.",
+                     "Q3. Numerical answer: Find the error.",
+                     "Q4. Choose a term.", "(a) Alpha", "(b) Beta"])
+    make_pdf(key, ["1. Answer: 2.5 to 2.7", "2. Answer: United Kingdom OR UK",
+                   "3. Answer: 1.5 +/- 0.1", "4. B"])
+    rows = extract(paper, None, answer_document=key)
+    assert [(c["interaction"], c["answer"]) for _, _, c, _ in rows] == [
+        ("numeric", "[2.5, 2.7]"), ("short_answer", "United Kingdom || UK"),
+        ("numeric", "1.5 ± 0.1"), ("single_choice", "b"),
+    ]

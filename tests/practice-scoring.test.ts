@@ -33,3 +33,16 @@ it("grades written answers by normalized value and matching answers by position"
     { interaction: "numeric", answer: "42", selected: "42.00001" },
   ], 6, 2)).toEqual({ correct: 3, incorrect: 2, unanswered: 0, points: 14, maximum: 30 });
 });
+
+it("accepts equivalent numbers, explicit alternatives and inclusive numeric bounds", () => {
+  const rows = [
+    { interaction: "numeric", answer: "0.125", selected: "1/8" },
+    { interaction: "numeric", answer: "2.5e-3", selected: "0.0025" },
+    { interaction: "numeric", answer: "3.0 ± 0.05", selected: "3.05" },
+    { interaction: "numeric", answer: "[3.1, 3.2]", selected: "3.100" },
+    { interaction: "short_answer", answer: "United Kingdom || UK", selected: "uk" },
+    { interaction: "numeric", answer: "1/2 || 2", selected: "0.5" },
+    { interaction: "numeric", answer: "3.0 ± 0.05", selected: "3.0500000000000000001" },
+  ];
+  expect(scoreTest(rows, 3, 1)).toMatchObject({ correct: 6, incorrect: 1 });
+});

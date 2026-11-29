@@ -13,7 +13,7 @@ export function checkSubmission(content: Content, values: FormDataEntryValue[]):
   if (isWritten(interaction)) {
     const input = z.string().trim().min(1).max(8000).safeParse(values[0]);
     if (!input.success || values.length !== 1 || typeof answer !== "string" || !normalizeWritten(interaction, input.data)) {
-      return { result: { error: interaction === "numeric" ? "Enter a valid decimal answer." : "Enter a response before reviewing." } };
+      return { result: { error: interaction === "numeric" ? "Enter a valid number, fraction, or scientific notation." : "Enter a response before reviewing." } };
     }
     if (interaction === "descriptive") return { result: { answer, selected: input.data, explanation } };
     const correct = gradeWritten(interaction, answer, input.data) === true;

@@ -14,9 +14,12 @@ const subjects = ["General Studies", "Indian Polity", "Polity", "Geography", "Hi
   "Environment", "Science and Technology", "Current Affairs", "Ethics", "Mathematics", "CSAT"];
 
 export function paperSubject(lines: string[], metadataSubject: unknown, title: string, filename: string) {
-  const cover = lines.join("\n").split(/\bINSTRUCTIONS\b/i)[0].slice(0, 4000);
+  const cover = lines.join("\n").split(/\bI\s*N\s*S\s*T\s*R\s*U\s*C\s*T\s*I\s*O\s*N\s*S\b/i)[0].slice(0, 4000);
   const labeled = labeledSubject(cover);
   if (labeled) return labeled;
+  const headings = cover.split("\n").map(line => line.trim().toLowerCase());
+  const named = subjects.filter(subject => subject !== "General Studies" && headings.includes(subject.toLowerCase()));
+  if (named.length === 1) return named[0];
   if (typeof metadataSubject === "string") {
     const value = metadataSubject.trim();
     if (value.length <= 60 && /^[\p{L}][\p{L} &+/-]*$/u.test(value) && !/^(?:untitled|none|unknown|subject|question paper)$/i.test(value)) return value;
@@ -30,7 +33,7 @@ export function paperSubject(lines: string[], metadataSubject: unknown, title: s
 }
 
 export function coverTitle(lines: string[], metadata: unknown) {
-  const cover = lines.join("\n").split(/\bINSTRUCTIONS\b/i)[0].slice(0, 4000);
+  const cover = lines.join("\n").split(/\bI\s*N\s*S\s*T\s*R\s*U\s*C\s*T\s*I\s*O\s*N\s*S\b/i)[0].slice(0, 4000);
   const subject = labeledSubject(cover);
   const pt = cover.match(/\bPT\s*[-–—:]?\s*(\d(?:[ \t]*\d){0,3})\b/i)?.[1];
   if (subject && pt) return (subject + " PT-" + pt.replace(/\s/g, "").padStart(2, "0")).slice(0, 120);

@@ -431,6 +431,9 @@ export function EditForm({ content, importId, id, issues, generation, classifica
     </div> : written ? <label className="field">Reference answer
       <Textarea name="written-answer" aria-label="Reference answer" value={referenceAnswer} rows={3} maxLength={8000}
         onChange={(event) => buffer.field("referenceAnswer", event.target.value)} />
+      {interaction !== "descriptive" && <span className="text-sm text-muted-foreground">
+        Separate accepted answers with ||.{interaction === "numeric" && " Use [lower, upper] for a range or ± for a tolerance."}
+      </span>}
     </label> : interaction === "multiple_choice"
       ? <fieldset className="grid gap-2"><legend className="mb-2 font-medium">Correct answers</legend>
           {options.map((option) => <label className="flex items-center gap-2" key={option.id}>
