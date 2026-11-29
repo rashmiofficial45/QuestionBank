@@ -60,6 +60,12 @@ sudo journalctl -u study-atlas-health.service -u study-atlas-backup.service -n 1
 
 The one-shot migration container exits successfully after running Drizzle migrations. A nonzero exit blocks dependent services. Project data lives in the `study-atlas_postgres_data` and `study-atlas_source_files` volumes. Keep both volumes when updating or rolling back.
 
+Open **Admin → PDF imports → select a paper → Worker log** for recent processing stages, warnings, failures and retries. Times are shown in IST. After deploying the worker logging update, the container also emits JSON lines in UTC with the import ID, attempt and processing stage. For a single import, copy its UUID from the admin URL and run the following on the VM using the `dc` function above.
+
+```bash
+dc logs --no-log-prefix --since 24h worker | grep -F 'PASTE-IMPORT-UUID-HERE'
+```
+
 ## Update a release
 
 1. Run the test suite on the Mac and create a VM backup before changes.

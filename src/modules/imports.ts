@@ -1,4 +1,4 @@
-import { and, desc, eq, getTableColumns, ne, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, inArray, ne, sql } from "drizzle-orm";
 import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { db } from "@/database";
@@ -92,6 +92,13 @@ export function getDrafts(id: string) {
     archivedAt: questions.archivedAt,
   }).from(drafts).leftJoin(questions, and(eq(questions.draftId, drafts.id), eq(questions.importId, id)))
     .where(eq(drafts.importId, id)).orderBy(drafts.number);
+}
+
+export function workerActivity(importId: string) {
+  return db.select().from(editorialEvents).where(and(eq(editorialEvents.importId, importId),
+    inArray(editorialEvents.type, ["Worker started", "Worker progress", "Worker interrupted", "Worker retry",
+      "Worker failed", "Worker completed", "Paper code warning", "Retry queued"])))
+    .orderBy(desc(editorialEvents.createdAt), desc(editorialEvents.id)).limit(100);
 }
 
 export function importActivity(importId: string) {

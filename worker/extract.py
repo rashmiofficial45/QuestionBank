@@ -1,10 +1,12 @@
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 import re
 from contextlib import nullcontext
 
 import pymupdf as pdf
+
+from diagnostics import DocumentError
 from pydantic import BaseModel
 
 from document_layout import analyze_page, center, Layout, read_scanned_columns
@@ -12,8 +14,8 @@ from layout_cache import page_layout
 from detailed_answers import VISION_COPYRIGHT, VISION_TEST_CODE, read_detailed_answers, render_solution
 
 
-QUESTION = re.compile(r"^(\d{1,3})[.)](?:\s+|$)(.*)$")
-OCR_QUESTION = re.compile(r"^(\d{1,3})[,.:)](?:\s+|$)(.*)$")
+QUESTION = re.compile(r"^(?:Q(?:uestion)?\.?\s*)?(\d{1,3})[.):](?:\s+|$)(.*)$", re.I)
+OCR_QUESTION = re.compile(r"^(?:Q(?:uestion)?\.?\s*)?(\d{1,3})[,.:)](?:\s+|$)(.*)$", re.I)
 OPTION = re.compile(r"^\(([A-Za-z])\)\s*(.*)$")
 GENERIC_OPTION = re.compile(r"^(?:\(([A-Za-z0-9]{1,4})\)\s*|([A-Za-z0-9]{1,4})[.)](?:\s+|$))(.*)$")
 SECTION = re.compile(r"^(?:section|part)\s+([a-z]|[ivx]{1,4}|\d{1,2})(?:\s*[:.\-–]\s*.*)?$", re.I)
@@ -71,10 +73,20 @@ class Line:
 
 
 def open_paper(path: Path):
-    doc = pdf.open(path)
-    if not doc.is_pdf or doc.is_encrypted or not 1 <= len(doc) <= MAX_PAGES:
+    try:
+        doc = pdf.open(path)
+    except pdf.FileDataError as error:
+        raise DocumentError(f"{path.name} could not be opened. Upload a readable PDF.") from error
+    problem = None
+    if not doc.is_pdf:
+        problem = "The selected file is not a PDF."
+    elif doc.is_encrypted:
+        problem = "The PDF is password-protected. Upload an unlocked copy."
+    elif not 1 <= len(doc) <= MAX_PAGES:
+        problem = f"The PDF contains {len(doc)} pages. Each file must contain 1–{MAX_PAGES} pages."
+    if problem:
         doc.close()
-        raise ValueError("Use an unencrypted PDF with 1–100 pages.")
+        raise DocumentError(problem)
     return doc
 
 
@@ -192,8 +204,24 @@ def normalize_answer_rows(layouts):
     normalized = []
     for layout in layouts:
         lines = []
+        pending_numbers = []
         for box, text in layout.lines:
-            text = re.sub(r"^Q(?:uestion)?\s*(?=\d{1,3}[.):])", "", text, flags=re.I)
+            # Some keys use paired horizontal rows: "Q No. 1 2 3" then "Ans B A C".
+            horizontal = re.fullmatch(r"(?:Q(?:uestion)?s?(?:\s*Nos?)?)[.:\s|]+([\d\s|]+)", text, re.I)
+            if horizontal:
+                numbers = horizontal[1].replace("|", " ").split()
+                pending_numbers = numbers if numbers and all(len(n) <= 3 for n in numbers) else []
+                continue
+            if pending_numbers:
+                row = re.fullmatch(r"(?:Ans(?:wer)?s?)[.:\s|]+(.+)", text, re.I)
+                if row:
+                    values = row[1].replace("|", " ").split()
+                    if len(values) == len(pending_numbers) and all(KEY_VALUE.fullmatch(v) or KEY_BOOLEAN.fullmatch(v) for v in values):
+                        lines.extend((box, f"{n}. {v}") for n, v in zip(pending_numbers, values))
+                pending_numbers = []
+                if row:
+                    continue
+            text = re.sub(r"^Q(?:uestion)?\.?\s*(?=\d{1,3}[.):])", "", text, flags=re.I)
             if number := re.fullmatch(r"(\d{1,3})[.):]?", text):
                 nearest = min(((right.x0, value) for right, value in layout.lines
                                if 1 <= right.x0 - box.x1 <= 120 and abs(right.y0 - box.y0) <= 4),
@@ -451,11 +479,15 @@ def cover_code(layouts, pattern):
 def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lambda _: None, *,
             explanation: Path | None = None, detailed: Path | None = None, answer_document: Path | None = None,
             checkpoint: Path | None = None, warn=lambda _: None):
+    def open_source(path, label):
+        stage(f"Opening {label}")
+        return open_paper(path)
+
     stage("Reading paper layout and answer key")
     detailed = answer_document or detailed
-    with (open_paper(paper) as doc,
-          (open_paper(key) if key else nullcontext()) as key_doc,
-          (open_paper(detailed) if detailed else nullcontext()) as detailed_doc):
+    with (open_source(paper, "questions PDF") as doc,
+          (open_source(key, "answer key PDF") if key else nullcontext()) as key_doc,
+          (open_source(detailed, "answers PDF") if detailed else nullcontext()) as detailed_doc):
         layouts = read_layouts(doc, "paper", stage, checkpoint=checkpoint)
         key_start = next((index for index, layout in enumerate(layouts[1:], 1)
                           if layout.lines and ANSWER_KEY_HEADING.fullmatch(layout.lines[0][1])), None)
@@ -489,13 +521,14 @@ def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lam
                 detailed_layouts = normalize_answer_rows(detailed_layouts)
             detailed_key_scanned = any(layout.scanned and layout.lines for layout in detailed_layouts)
         if key_doc is not None:
-            key_layouts = read_layouts(key_doc, "answer key", stage, include_tables=False, checkpoint=checkpoint)
+            key_layouts = normalize_answer_rows(read_layouts(key_doc, "answer key", stage, include_tables=False, checkpoint=checkpoint))
         elif detailed_doc is not None:
             key_layouts = detailed_layouts
         else:
             if not embedded_key:
-                raise ValueError("For a combined PDF, place an Answer Key heading at the start of a separate page, or upload a separate answer key.")
+                raise DocumentError("For a combined PDF, place an Answer Key heading at the start of a separate page, or upload a separate answer key.")
             key_layouts = embedded_key
+        stage("Matching paper and answer layouts")
         masthead = " ".join(text for box, text in layouts[1].lines if box.y0 < 46 or box.y0 > 795) if len(layouts) > 1 else ""
         # These Polity papers share the same cover and column margins.
         polity_code = re.search(r"\bpolity\s*[-–]\s*pt\s*[-–]\s*(0[123])\b", masthead, re.I)
@@ -510,8 +543,6 @@ def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lam
         key_variants = booklet_labels(key_layouts)
         booklet = next(iter(paper_variants)) if len(paper_variants) == 1 else None
         answers = read_key(key_layouts, booklet)
-        if answer_document and not any(entry for entries in answers.values() for entry in entries) and not key_variants:
-            raise ValueError("No numbered answers were found in the answer PDF. Include answer labels such as 1. A or Q 1. A.")
         detailed_key = read_key(detailed_layouts, booklet) if detailed_solutions else {}
         page_images = {}
         for page, layout in zip(doc, layouts):
@@ -533,10 +564,11 @@ def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lam
         }
         lines = list(read_lines(doc, layouts, polity, stage, columns, checkpoint, vision=vision,
                                 skip_cover=instructions_cover and len(layouts) > 1))
+        stage("Finding numbered questions in the questions PDF")
         if not lines:
-            raise ValueError("No legible question text was recognized in this PDF.")
+            raise DocumentError("No legible question text was recognized in this PDF.")
         if len(lines) > 25000:
-            raise ValueError("Document exceeds the text-processing limit.")
+            raise DocumentError("Document exceeds the text-processing limit.")
         anchors = defaultdict(list)
         for line in lines:
             marker = OCR_QUESTION if layouts[line.page - 1].scanned else QUESTION
@@ -579,10 +611,9 @@ def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lam
             elif active_passage is not None:
                 active_passage[3].append(line.text)
         if not segments:
-            raise ValueError("No numbered questions were found in a supported layout.")
+            raise DocumentError("No numbered questions were found in a supported layout.")
         numbering = [number for number, _, _ in segments]
-        if len(numbering) != len(set(numbering)):
-            raise ValueError("Repeated question numbers made the source ambiguous.")
+        repeated = {source for source, count in Counter(numbering).items() if count > 1}
         global_issues = []
         if key_variants and booklet not in key_variants:
             global_issues.append("The answer key booklet could not be matched to the question paper.")
@@ -612,6 +643,8 @@ def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lam
         fixed_options = polity or vision
         renumber = len({number for _, number in numbering}) != len(numbering)
         for segment_index, (source, page, content) in enumerate(segments):
+            if segment_index % 5 == 0:
+                stage(f"Validating question {segment_index + 1} of {len(segments)}")
             section, original_number = source
             number = segment_index + 1 if renumber else original_number
             stem = []
@@ -662,15 +695,19 @@ def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lam
             option_ids = {option["id"] for option in choices}
             boolean_options = {option["text"].strip().lower(): option["id"] for option in choices}
             is_boolean = len(choices) == len(option_ids) == 2 and boolean_options.keys() == {"true", "false"}
-            candidates = answers[source]
+            ambiguous_number = source in repeated
+            candidates = set() if ambiguous_number else answers[source]
             detail_issues = []
             answer_crops = []
-            if detailed_solutions:
+            if ambiguous_number:
+                detail_issues.append(f"Question {original_number} appears more than once in the same section. Its answer cannot be matched uniquely.")
+            elif detailed_solutions:
                 matched = detailed_solutions.get(original_number, [])
                 solution = matched[0] if len(matched) == 1 and not section else None
                 official = detailed_key.get(source, set())
                 if solution:
-                    answer_crops = render_solution(detailed_doc, output, number, solution.crops)
+                    key_only = solution.explicit_label and not solution.explained and not solution.incomplete
+                    answer_crops = [] if key_only else render_solution(detailed_doc, output, number, solution.crops)
                     marker = f"{original_number}. {solution.answer}"
                     inline = official if solution.key_from_summary else read_key(
                         [type(key_layouts[0])([(pdf.Rect(), marker)], [])]
@@ -686,7 +723,7 @@ def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lam
                     if len(inline) != 1 or None in inline or inline != official or candidates != official:
                         detail_issues.append("The answer key and detailed answer disagree or are incomplete. Verify the correct option against the PDFs.")
                         candidates = set()
-                    if not solution.explained or not solution.crops or solution.incomplete:
+                    if not key_only and (not solution.explained or not solution.crops or solution.incomplete):
                         detail_issues.append("The detailed explanation region needs verification.")
                 else:
                     detail_issues.append("No unique detailed explanation was mapped to this question.")
@@ -702,7 +739,7 @@ def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lam
             answer = None
             issues = [*global_issues, *detail_issues]
             explanation_text = ""
-            if entries := explanations.get(source):
+            if not ambiguous_number and (entries := explanations.get(source)):
                 text = "\n".join(entries[0]).strip()
                 if len(entries) == 1 and 0 < len(text) <= 8000:
                     explanation_text = text
@@ -772,4 +809,5 @@ def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lam
                                               sourceRegions=source_regions(content),
                                               **({"explanationCrops": answer_crops} if answer_crops else {}),
                                               **({"sourceLabel": f"Section {section.upper()} · Question {original_number}"} if section else {})), issues))
+        stage("Saving extracted drafts")
         return items

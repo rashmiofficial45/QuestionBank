@@ -9,6 +9,11 @@ import subprocess
 import numpy as np
 import pymupdf as pdf
 
+from diagnostics import DocumentError
+
+
+KEY_ENTRY = re.compile(r"\b\d{1,3}[.) :–-]+\(?[A-Za-z]\)?(?:\s|$)")
+
 
 @dataclass
 class Word:
@@ -60,9 +65,11 @@ def scan_page(page, psm, clip=None):
             env={**os.environ, "OMP_THREAD_LIMIT": "1"},
         )
     except FileNotFoundError as error:
-        raise ValueError("Install Tesseract with English language data to read scanned PDFs.") from error
-    except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
-        raise ValueError(f"OCR could not read page {page.number + 1}. Check the scan and Tesseract setup.") from error
+        raise DocumentError("Install Tesseract with English language data to read scanned PDFs.") from error
+    except subprocess.TimeoutExpired as error:
+        raise DocumentError(f"Tesseract exceeded its 35-second limit on page {page.number + 1}.") from error
+    except subprocess.CalledProcessError as error:
+        raise DocumentError(f"Tesseract exited with code {error.returncode} on page {page.number + 1}. Check the scan and English language data.") from error
     grouped = defaultdict(list)
     transform = pdf.Matrix(1 / zoom, 0, 0, 1 / zoom, pixmap.x / zoom, pixmap.y / zoom) * page.derotation_matrix
     for row in csv.DictReader(StringIO(result.stdout.decode()), delimiter="\t", quoting=csv.QUOTE_NONE):
@@ -142,6 +149,10 @@ def raster_grids(cells):
         bounds = pdf.Rect(xs[0], ys[0], xs[-1], ys[-1])
         if len(xs) < 3 or len(ys) < 3:
             continue
+        if len(xs) > 13 or len(ys) > 41:
+            # Preserve the physical extent for source review without expanding a dense grid.
+            yield bounds, []
+            continue
         grid = [[(x0, y0, x1, y1) for x0, x1 in zip(xs, xs[1:])] for y0, y1 in zip(ys, ys[1:])]
         if {cell for row in grid for cell in row} != {tuple(rect) for rect in group}:
             yield bounds, [[tuple(rect) for rect in group]]
@@ -182,6 +193,9 @@ def read_tables(page, words, add_lines=None):
     )
     tables, unresolved = [], []
     for bounds, grid in grids:
+        if not grid:
+            unresolved.append(bounds)
+            continue
         spans = None
         if len(grid) == 1 or any(cell is None for row in grid for cell in row):
             merged = merged_grid([cell for row in grid for cell in row if cell is not None])
@@ -219,12 +233,37 @@ def read_tables(page, words, add_lines=None):
 
 def analyze_page(page, include_tables=True):
     lines = native_lines(page)
-    # An image page may have an unused native page label or watermark.
-    # Require a meaningful image region before replacing sparse native text.
-    scan = not lines or (
-        sum(len(text) for _, text in lines) < 45
-        and any(pdf.Rect(image["bbox"]).get_area() > page.rect.get_area() * 0.45 for image in page.get_image_info())
-    )
+    # A digital masthead can be the only selectable text above an entire scanned body.
+    # Keep native extraction when the body itself already has a usable text layer.
+    scan = not lines
+    if lines:
+        native_length = sum(len(text) for _, text in lines)
+        # Broken font maps may return replacement characters even when the glyphs render.
+        replacements = sum(text.count("\ufffd") for _, text in lines)
+        scan = replacements >= 3 and replacements * 5 >= native_length
+        margin_text_only = all(center(box).y < page.cropbox.height * 0.16
+                               or center(box).y > page.cropbox.height * 0.9 for box, _ in lines)
+        if not scan and (native_length < 45 or margin_text_only):
+            page_area = page.rect.get_area()
+            bands = []
+            for image in page.get_image_info():
+                region = pdf.Rect(image["bbox"]) & (page.rect * page.derotation_matrix)
+                if region.is_empty:
+                    continue
+                if native_length >= 45 and any(region.contains(center(box)) for box, _ in lines):
+                    continue
+                if region.get_area() > page_area * 0.45:
+                    scan = True
+                    break
+                # Scanner drivers can store the body as a stack of wide image strips.
+                if region.width >= page.cropbox.width * 0.65:
+                    bands.append((region.y0, region.y1))
+            covered = 0
+            bottom = 0
+            for start, end in sorted(bands):
+                covered += max(0, end - max(bottom, start))
+                bottom = max(bottom, end)
+            scan |= covered >= page.cropbox.height * 0.65
     if not scan:
         words = [Word(pdf.Rect(token[:4]), token[4]) for token in page.get_text("words")] if include_tables else []
         tables, unresolved = read_tables(page, words) if include_tables else ([], [])
@@ -234,10 +273,16 @@ def analyze_page(page, include_tables=True):
     if not lines:
         pixmap, transform, groups = scan_page(page, 11)
         lines = scan_lines(groups.values())
-    if not include_tables and not any(re.search(r"\b\d{1,3}[.) :–-]+\(?[A-Za-z]\)?(?:\s|$)", text) for _, text in lines):
+    if not include_tables and not any(KEY_ENTRY.search(text) for _, text in lines):
         # Small keys consisting of a single line may need uniform-block segmentation.
-        pixmap, transform, groups = scan_page(page, 6)
-        lines = scan_lines(groups.values())
+        candidate_pixmap, candidate_transform, candidate_groups = scan_page(page, 6)
+        candidate_lines = scan_lines(candidate_groups.values())
+        # Explanation pages may have no key at all. Keep a readable first pass
+        # unless uniform segmentation actually recovers an answer or more text.
+        if any(KEY_ENTRY.search(text) for _, text in candidate_lines) or (
+            sum(len(text) for _, text in candidate_lines) > sum(len(text) for _, text in lines)
+        ):
+            pixmap, transform, groups, lines = candidate_pixmap, candidate_transform, candidate_groups, candidate_lines
     words = [word for group in groups.values() for word in group]
     tables, unresolved = [], []
     if include_tables:

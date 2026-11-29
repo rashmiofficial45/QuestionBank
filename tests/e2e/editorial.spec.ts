@@ -199,10 +199,16 @@ test("requeues a failed import and records the retry", async ({ page }) => {
   await page.getByRole("button", { name: "Upload and process" }).click();
   const retry = page.getByRole("button", { name: "Try Again", exact: true });
   await expect(retry).toBeVisible({ timeout: 30_000 });
+  const log = page.getByRole("list", { name: "Worker log entries" });
+  await expect(log).toContainText("Worker failed");
+  await expect(log).toContainText("Opening questions PDF");
+  await expect(log).toContainText("malformed.pdf");
   await retry.click();
   await page.getByRole("link", { name: "View editorial activity" }).click();
   await expect(page.getByRole("table", { name: "Editorial activity" })).toContainText("Retry queued");
   await expect(retry).toBeVisible({ timeout: 30_000 });
+  await expect(log.getByText("Worker failed", { exact: true })).toHaveCount(2);
+  await expect(log).toContainText("Retry queued");
 });
 
 test("publishes and grades a multiple-answer question in the bank and a timed test", async ({ page, context }) => {

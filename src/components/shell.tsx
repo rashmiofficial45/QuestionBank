@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import { BookOpen, Bookmark, ChartNoAxesColumnIncreasing, ChevronRight, Compass, Files, House, LayoutDashboard, ListRestart, Maximize, Minimize, Moon, PanelLeftClose, PanelLeftOpen, Settings, ShieldCheck, Sun, UsersRound, Zap } from "lucide-react";
+import { BookOpen, Bookmark, ChartNoAxesColumnIncreasing, ChevronRight, Compass, CopyCheck, Files, History, House, LayoutDashboard, ListRestart, Maximize, Minimize, Moon, PanelLeftClose, PanelLeftOpen, Settings, ShieldCheck, Sun, UsersRound, Zap } from "lucide-react";
 import Link from "next/link";
 import { createContext, useContext, useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
@@ -17,6 +17,8 @@ const studyLinks = [
 const adminLinks = [
   { href: "/admin", label: "Overview", icon: LayoutDashboard },
   { href: "/admin/imports", label: "PDF imports", icon: Files },
+  { href: "/admin/imports/publications", label: "Publications", icon: History },
+  { href: "/admin/duplicates", label: "Duplicates", icon: CopyCheck },
   { href: "/admin/settings", label: "Settings", icon: Settings },
 ];
 const accessLink = { href: "/admin/access", label: "Manage access", icon: UsersRound };
@@ -68,7 +70,7 @@ export function Shell({ children, admin = false, privateAdmin = false, owner = f
     localStorage.setItem("atlas-theme", root.dataset.theme);
   }
   return <TestFocusContext.Provider value={{ focused, toggle: () => setFocusPath(focused ? null : pathname) }}>
-    <div className="shell" data-collapsed={collapsed || undefined} data-test-focus={focused || undefined}>
+    <div className="shell" data-student={!admin || undefined} data-admin={admin || undefined} data-collapsed={collapsed || undefined} data-test-focus={focused || undefined}>
     <a href="#content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-3 focus:z-50 focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-primary-foreground">Skip to content</a>
     <script dangerouslySetInnerHTML={{ __html: "try{const t=localStorage.getItem('atlas-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch{}" }} />
     <aside className="sidebar" id="workspace-sidebar">
@@ -82,7 +84,7 @@ export function Shell({ children, admin = false, privateAdmin = false, owner = f
       </nav>
       <div className="side-footer">
         {(admin || privateAdmin) && <Link href={admin ? "/" : "/admin"}><ShieldCheck size={17} />{admin ? "Student workspace" : "Admin console"}<ChevronRight size={14} /></Link>}
-        <div className="side-note"><span className="status-dot" />{admin ? "Private workspace" : "Personal study space"}</div>
+        {!admin && <div className="side-note"><span className="status-dot" />Personal study space</div>}
       </div>
     </aside>
     <div className="main-shell">
@@ -90,7 +92,7 @@ export function Shell({ children, admin = false, privateAdmin = false, owner = f
         <Button className="sidebar-toggle" type="button" variant="outline" size="icon" onClick={toggleSidebar}
           aria-controls="workspace-sidebar" aria-expanded={!collapsed} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}>{collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}</Button>
         <div className="topbar-inner">
-          <div className="breadcrumb"><span>{admin ? "Admin" : "Study workspace"}</span><ChevronRight size={14} /><strong>{active?.label ?? "Question"}</strong></div>
+          <div className="breadcrumb"><span>{admin ? "Admin" : "Study workspace"}</span><ChevronRight size={14} aria-hidden="true" /><strong>{active?.label ?? "Question"}</strong></div>
           <div className="flex items-center gap-2">
             {accountControls}
             <Button type="button" variant="outline" size="icon" onClick={toggleTheme} aria-label="Toggle black and white theme"><Sun className="sun-icon" /><Moon className="moon-icon" /></Button>

@@ -12,6 +12,8 @@ import { SourcePdf } from "@/components/source-pdf";
 import { OptionContent } from "@/components/option-content";
 import { QuestionContent } from "@/components/question-content";
 import { EditForm, RefreshImport, RetryImportButton } from "@/components/import-forms";
+import { WorkerLog } from "@/components/worker-log";
+import { ImportProgress } from "@/components/import-progress";
 import { ImportStatus } from "@/components/import-list";
 import { ImportProcessingToast, RouteToast } from "@/components/action-notifications";
 import { choiceIds } from "@/lib/choice-selection";
@@ -72,12 +74,12 @@ export default async function ImportDetails({ params, searchParams }: { params: 
     </div>
     {paper.status !== "ready" ? <section className="panel bank-panel" aria-live="polite">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2>{paper.stage}</h2>
+        <h2>{paper.status === "processing" ? "Processing PDFs" : paper.status === "queued" ? "Import queued" : paper.stage}</h2>
         {paper.status === "failed" && <form action={retryImport.bind(null, id)}><RetryImportButton /></form>}
       </div>
       {paper.status === "failed" && <p className="mt-2 text-sm text-muted-foreground">Try Again processes the PDFs you already uploaded.</p>}
       {paper.error && paper.error !== paperCodeMismatch && <p className="form-error">{paper.error}</p>}
-      {["queued", "processing"].includes(paper.status) && <RefreshImport />}
+      {["queued", "processing"].includes(paper.status) && <><ImportProgress stage={paper.stage} /><RefreshImport /></>}
         <Link className="text-link mt-3" href={mode === "history" ? base : `${base}?mode=history`}>{mode === "history" ? "Hide activity" : "View editorial activity"}</Link>
       </section> : <>
       <section className="panel bank-panel import-results">
@@ -169,6 +171,7 @@ export default async function ImportDetails({ params, searchParams }: { params: 
         </div>
       </>}
     </>}
+    {pdf && <WorkerLog importId={id} status={paper.status} legacyError={paper.error} />}
     {mode === "history" && <>
       {pdf && <Link className="text-link mt-3" href="/admin/imports/publications">Publication history <ArrowRight size={16} /></Link>}
       <EditorialHistory importId={id} draft={selected} stale={query.stale === "1"} pdf={pdf} />

@@ -12,10 +12,10 @@ export default async function Dashboard() {
   const [groups, stats, bank] = await Promise.all([subjects(), progress(), browse()]);
   const accuracy = stats.total ? `${Math.round(stats.correct / stats.total * 100)}%` : "—";
   return <>
-    <div className="study-heading mb-6">
+    <header className="study-heading student-intro">
       <div><h1>Your study workspace</h1><p>Find your next question or pick up a practice session.</p></div>
       <Button asChild><Link href="/practice"><Target /> Start practice <ArrowRight /></Link></Button>
-    </div>
+    </header>
     <section aria-label="Your study summary" className="metrics">
       {[
         { label: "Questions available", value: bank.count, icon: BookOpen, href: "/questions" },
@@ -24,7 +24,7 @@ export default async function Dashboard() {
         { label: "Bookmarked", value: stats.saved, icon: Bookmark, href: "/bookmarks" },
       ].map(({ label, value, icon: Icon, href }) => <Card key={label} className="dashboard-metric shadow-none"><Link href={href}><Icon size={17} /><span>{label}</span><strong>{value}</strong></Link></Card>)}
     </section>
-    <div className="dashboard-grid">
+    <div className="dashboard-grid student-library">
       <section className="dashboard-bank">
         <div className="section-heading"><div><h2>Explore questions</h2></div><Link className="text-link" href="/questions">View bank <ArrowRight size={15} /></Link></div>
         <form action="/questions" className="flex gap-2"><Input aria-label="Search questions" name="q" placeholder="Search by topic, keyword, or paper" maxLength={120} /><Button type="submit" variant="outline">Search</Button></form>

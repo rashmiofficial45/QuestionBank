@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { useActionToast } from "@/components/action-notifications";
 import { ArrowDown, ArrowUp, FileText, FileUp, Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
+import { filenameTitle, coverTitle, paperSubject } from "@/lib/paper-title";
 import { saveDraft, uploadPapers } from "@/app/admin/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,8 +21,8 @@ import { useDraftBuffer } from "@/components/use-draft-buffer";
 import { QuestionContent } from "@/components/question-content";
 import { OptionContent } from "@/components/option-content";
 
-function PdfFileField({ name, label, hint, disabled }: {
-  name: string; label: string; hint: string; disabled: boolean;
+function PdfFileField({ name, label, hint, disabled, onSelect }: {
+  name: string; label: string; hint: string; disabled: boolean; onSelect?: (file: File | null) => void;
 }) {
   const ref = useRef<HTMLInputElement>(null);
   const [fileName, setFileName] = useState("");
@@ -58,11 +59,14 @@ function PdfFileField({ name, label, hint, disabled }: {
         }
         input.files = files;
         setFileName(files[0].name);
+        onSelect?.(files[0]);
         setError("");
       }}>
       <input ref={ref} id={id} className="sr-only" type="file" name={name} accept=".pdf,application/pdf" required disabled={disabled}
         aria-label={label} aria-describedby={`${id}-hint`} onChange={(event) => {
-          setFileName(event.currentTarget.files?.[0]?.name ?? "");
+          const file = event.currentTarget.files?.[0] ?? null;
+          setFileName(file?.name ?? "");
+          onSelect?.(file);
           setError("");
         }} />
       <label htmlFor={id} className="pdf-drop-label">
@@ -77,6 +81,7 @@ function PdfFileField({ name, label, hint, disabled }: {
           const input = ref.current;
           if (!input) return;
           input.value = "";
+          onSelect?.(null);
           setFileName("");
           setError("");
           input.focus();
@@ -88,14 +93,60 @@ function PdfFileField({ name, label, hint, disabled }: {
 
 export function UploadForm() {
   const [state, action, pending] = useActionState(uploadPapers, {});
+  const [paper, setPaper] = useState<File | null>(null);
+  const [title, setTitle] = useState("");
+  const [subject, setSubject] = useState("");
+  const manualSubject = useRef(false);
+  const manualTitle = useRef(false);
+
+  useEffect(() => {
+    if (!paper || (manualTitle.current && manualSubject.current) || paper.size > 10 * 1024 * 1024) return;
+    let active = true;
+    let loading: ReturnType<typeof import("pdfjs-dist")["getDocument"]> | undefined;
+    async function detect(file: File) {
+      const { getDocument, GlobalWorkerOptions } = await import("pdfjs-dist");
+      const data = await file.arrayBuffer();
+      if (!active) return;
+      GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
+      loading = getDocument({ data, enableXfa: false });
+      loading.onPassword = () => { void loading?.destroy().catch(() => {}); };
+      const pdf = await loading.promise;
+      const page = await pdf.getPage(1);
+      const text = await page.getTextContent();
+      const lines: string[] = [];
+      let line = "";
+      for (const item of text.items) {
+        if (!("str" in item)) continue;
+        line += " " + item.str;
+        if (item.hasEOL) { lines.push(line.trim()); line = ""; }
+      }
+      if (line.trim()) lines.push(line.trim());
+      const metadata = await pdf.getMetadata();
+      const info = metadata.info as { Title?: string; Subject?: string };
+      const suggestion = coverTitle(lines, info.Title);
+      if (active && !manualSubject.current) setSubject(paperSubject(lines, info.Subject, suggestion, file.name));
+      if (active && !manualTitle.current && suggestion) setTitle(suggestion);
+    }
+    // The filename already supplies a usable title for scans and unreadable covers.
+    void detect(paper).catch(() => {}).finally(() => { void loading?.destroy().catch(() => {}); });
+    return () => { active = false; void loading?.destroy().catch(() => {}); };
+  }, [paper]);
+
+  function selectPaper(file: File | null) {
+    setPaper(file);
+    if (!manualSubject.current) setSubject(file ? paperSubject([], undefined, "", file.name) : "");
+    if (!manualTitle.current) setTitle(file ? filenameTitle(file.name) : "");
+  }
   useActionToast(state, undefined, "The PDFs could not be uploaded");
-  return <form className="upload-form" action={action}>
+  return <form className="upload-form" action={action} onReset={() => { manualTitle.current = false; manualSubject.current = false; setSubject(""); setPaper(null); setTitle(""); }}>
     <div className="field-grid">
-      <label className="field">Paper title <Input name="title" required maxLength={120} placeholder="Polity PT-01" /></label>
-      <label className="field">Subject <Input name="subject" required maxLength={60} placeholder="Polity" /></label>
+      <label className="field">Paper title <Input name="title" required maxLength={120} placeholder="Choose a questions PDF or enter a title" value={title}
+        onChange={(event) => { manualTitle.current = true; setTitle(event.target.value); }} /></label>
+      <label className="field">Subject <Input name="subject" required maxLength={60} placeholder="Choose a questions PDF or enter a subject" value={subject}
+        onChange={(event) => { manualSubject.current = true; setSubject(event.target.value); }} /></label>
     </div>
     <div className="field-grid">
-      <PdfFileField name="paper" label="Questions PDF" hint="The question paper and its choices." disabled={pending} />
+      <PdfFileField name="paper" onSelect={selectPaper} label="Questions PDF" hint="The question paper and its choices." disabled={pending} />
       <PdfFileField name="answers" label="Answers PDF" hint="Answer key, with optional explanations." disabled={pending} />
     </div>
     {state.error && <p className="form-error" role="alert">{state.error}</p>}

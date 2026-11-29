@@ -5,17 +5,24 @@ import re
 
 import pymupdf as pdf
 
+from diagnostics import DocumentError
+
 
 QUESTION_HEADING = re.compile(r"^Q(?:uestion)?\s*(\d{1,3})\s*[.):]?$", re.I)
 OCR_QUESTION_HEADING = re.compile(r"^Q\s*([0-9IlOS]{1,3})\s*[.):]$")
 OCR_DIGITS = str.maketrans({"I": "1", "l": "1", "O": "0", "S": "5"})
-ANSWER_HEADING = re.compile(r"^Answer\s*:\s*(.*?)$", re.I)
+ANSWER_HEADING = re.compile(r"^(?:Correct\s+)?Ans(?:wer)?\.?\s*[:=–—-]\s*(?:option\s+)?(.*?)$", re.I)
 EXPLANATION_HEADING = re.compile(r"^(?:Detailed\s+)?Explanation\s*:", re.I)
 KEY_TITLE = re.compile(r"\banswer\s+key\s*:?\s*$", re.I)
 KEY_CONTEXT = re.compile(r"^(?:(?:test\s+)?booklet|section|part)\b", re.I)
 INLINE_TITLE = re.compile(r"^answers\s*(?:&|and)\s*explanations$", re.I)
 INLINE_LABEL = r"(?:\([A-L]\)|[A-L])"
 INLINE_HEADING = re.compile(rf"^Q(?:uestion)?\s*(\d{{1,3}})[.)]\s+({INLINE_LABEL}(?:\s*(?:,|&|\+|\band\b)\s*{INLINE_LABEL})*)$", re.I)
+LABELED_ENTRY = re.compile(
+    rf"^(?:Q(?:uestion)?\.?\s*)?(\d{{1,3}})[.):\s-]+(?:correct\s+)?ans(?:wer)?\.?\s*[:=–—-]\s*"
+    rf"(?:option\s+)?({INLINE_LABEL}(?:\s*(?:,|&|\+|\band\b)\s*{INLINE_LABEL})*)"
+    r"(?:\s*[.;–—-]?\s*Explanation\s*:\s*(.+))?$", re.I,
+)
 EXPLANATION_TITLE = re.compile(r"^(?:detailed\s+|answer\s+)?explanations\s*:?$", re.I)
 NUMBERED_EXPLANATION = re.compile(r"^(?:Explanation\s+(\d{1,3})\s*[:.]|(?:Q(?:uestion)?\s*)?(\d{1,3})[.):]\s*Explanation\s*:)", re.I)
 NUMBERED_ENTRY = re.compile(r"^(?:Q(?:uestion)?\s*)?(\d{1,3})[.):](?:\s+.*)?$", re.I)
@@ -35,6 +42,7 @@ class Solution:
     alternate_number: int | None = None
     inline: bool = False
     key_from_summary: bool = False
+    explicit_label: bool = False
 
 
 def read_detailed_answers(doc, layouts, *, allow_key_only=False):
@@ -60,6 +68,11 @@ def read_detailed_answers(doc, layouts, *, allow_key_only=False):
             body = bool(nearby and nearby[0][0].y0 - box.y0 <= 35 and
                         not INLINE_HEADING.fullmatch(nearby[0][1]) and
                         re.search(r"\b[A-Za-z]{2,}\s+[A-Za-z]{2,}\b", nearby[0][1]))
+            labeled = LABELED_ENTRY.fullmatch(text)
+            if labeled:
+                beginnings.append(Solution(int(labeled[1]), index + 1, box.y0, labeled[2].lower(),
+                                           explained=bool(labeled[3]), inline=True, explicit_label=True))
+                continue
             if heading and (inline_format or (allow_key_only and body)):
                 if inline_margin is None:
                     inline_margin = box.x0
@@ -110,7 +123,7 @@ def read_detailed_answers(doc, layouts, *, allow_key_only=False):
     if not beginnings:
         if allow_key_only:
             return layouts, {}
-        raise ValueError("The detailed PDF needs numbered solutions, such as Q1 followed by Answer and Explanation.")
+        raise DocumentError("The detailed PDF needs numbered solutions, such as Q1 followed by Answer and Explanation.")
     first = beginnings[0]
     key_layouts = []
     key_on_page = next(((index, box.y1) for index, layout in enumerate(layouts[:first.page])
@@ -130,7 +143,7 @@ def read_detailed_answers(doc, layouts, *, allow_key_only=False):
         key_layouts.append(type(layout)(lines, [], layout.scanned))
     keyed_solutions = [solution for solution in beginnings if solution.answer and (solution.inline or allow_key_only)]
     if keyed_solutions and not any(
-        re.match(r"^(?:Q(?:uestion)?\s*)?\d{1,3}(?:[.):\s]|$)", text, re.I)
+        re.match(r"^(?:Q(?:uestion)?\.?\s*)?\d{1,3}(?:[.):\s]|$)|^(?:Q(?:uestion)?s?(?:\s*Nos?)?)[.:\s|]+\d", text, re.I)
         for layout in key_layouts for _, text in layout.lines
     ):
         key_layouts = [type(layouts[0])(
@@ -156,18 +169,19 @@ def read_detailed_answers(doc, layouts, *, allow_key_only=False):
         final_page = next_solution.page if next_solution else len(doc)
         for page_number in range(current.page, final_page + 1):
             page = doc[page_number - 1]
-            if page.rotation:
+            if page.rotation and layouts[page_number - 1].scanned:
                 current.incomplete = True
                 continue
+            bounds = page.rect * page.derotation_matrix
             # The verified layout has a repeating masthead and footer in these bands.
             top = 39 if sample_profile else 0
-            bottom = min(736, page.rect.height) if sample_profile else page.rect.height
+            bottom = min(736, bounds.height) if sample_profile else bounds.height
             if vision:
                 page_lines = layouts[page_number - 1].lines
                 if page_number != current.page and any(box.y0 < 100 and VISION_COPYRIGHT.match(text) for box, text in page_lines):
                     break
                 bottom = min((box.y0 - 2 for box, text in page_lines
-                              if box.y0 > page.rect.height * .9 and "www.visionias.in" in text.lower()), default=bottom)
+                              if box.y0 > bounds.height * .9 and "www.visionias.in" in text.lower()), default=bottom)
             if page_number == current.page:
                 top = max(0, current.top - (5 if layouts[page_number - 1].scanned else 2))
             if next_solution and page_number == next_solution.page:
@@ -177,18 +191,18 @@ def read_detailed_answers(doc, layouts, *, allow_key_only=False):
             if current.inline:
                 current.explained |= any(
                     top <= box.y0 < bottom and re.search(r"[A-Za-z]{2,}", text)
-                    and (box.x0 > inline_margin + 30 if vision else not INLINE_HEADING.fullmatch(text))
+                    and (box.x0 > inline_margin + 30 if vision and inline_margin is not None else not (INLINE_HEADING.fullmatch(text) or LABELED_ENTRY.fullmatch(text)))
                     for box, text in layouts[page_number - 1].lines
                 )
             if next_solution and page_number == next_solution.page and page_number != current.page:
                 lines = layouts[page_number - 1].lines
                 has_text = any(top <= box.y0 < bottom for box, _ in lines)
-                region = pdf.Rect(0, top, page.rect.width, bottom)
+                region = pdf.Rect(0, top, bounds.width, bottom)
                 has_image = any(region.intersects(pdf.Rect(image["bbox"])) for image in page.get_image_info()
                                 if pdf.Rect(image["bbox"]).get_area() < page.rect.get_area() * .9)
                 if not has_text and not has_image:
                     continue
-            current.crops.append(dict(page=page_number, bounds=(0, top, page.rect.width, bottom)))
+            current.crops.append(dict(page=page_number, bounds=(0, top, bounds.width, bottom)))
         solutions[current.number].append(current)
     return key_layouts, solutions
 
@@ -201,6 +215,7 @@ def render_solution(doc, output, number, regions):
         rect = pdf.Rect(region["bounds"])
         if output:
             scale = min(2.3, 2000 / max(rect.width, rect.height))
-            doc[page_number - 1].get_pixmap(matrix=pdf.Matrix(scale, scale), clip=rect, alpha=False).save(output / file)
+            page = doc[page_number - 1]
+            page.get_pixmap(matrix=pdf.Matrix(scale, scale), clip=rect * page.rotation_matrix, alpha=False).save(output / file)
         crops.append(dict(page=page_number, file=file))
     return crops

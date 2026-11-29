@@ -599,3 +599,115 @@ def test_uses_only_the_matching_explicit_booklet(tmp_path):
     [(_, _, content, issues)] = extract(paper, key)
     assert content["answer"] is None
     assert any("booklet could not be matched" in issue for issue in issues)
+
+
+def test_digital_header_above_scanned_question_body(tmp_path):
+    body, paper, key = (tmp_path / name for name in ("body.pdf", "paper.pdf", "key.pdf"))
+    make_pdf(body, ["1. Which fruit is yellow?", "(a) Banana", "(b) Cherry"])
+    with pymupdf.open(body) as source, pymupdf.open() as wrapped:
+        page = wrapped.new_page()
+        page.insert_text((30, 30), "Official examination question paper for the annual practice session")
+        page.insert_image(pymupdf.Rect(0, 65, 595, 842), pixmap=source[0].get_pixmap(dpi=180))
+        wrapped.save(paper)
+    make_pdf(key, ["1. A"])
+    [(_, _, content, issues)] = extract(paper, key, tmp_path)
+    assert [option["text"] for option in content["options"]] == ["Banana", "Cherry"]
+    assert content["answer"] == "a"
+    assert any("OCR" in issue for issue in issues)
+
+
+@pytest.mark.parametrize("rotation", [90, 180, 270])
+def test_rotated_native_explanation_preserves_source_region(tmp_path, rotation):
+    paper, solution = tmp_path / "paper.pdf", tmp_path / "solution.pdf"
+    make_pdf(paper, ["1. Choose one.", "(a) Apple", "(b) Banana"])
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((40, 500), "Q1.")
+        page.insert_text((40, 530), "Answer: B")
+        page.insert_text((40, 570), "Explanation: Bananas are yellow.")
+        page.set_rotation(rotation)
+        doc.save(solution)
+    [(_, _, content, issues)] = extract(paper, None, tmp_path, answer_document=solution)
+    assert content["answer"] == "b"
+    assert not any("explanation" in issue.lower() for issue in issues)
+    [crop] = content["explanationCrops"]
+    image = pymupdf.Pixmap(tmp_path / crop["file"])
+    assert min(image.samples) < 100
+
+
+def test_sparse_ocr_fallback_retains_readable_explanation(monkeypatch):
+    import document_layout as layout
+
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        groups = {1: [layout.Word(pymupdf.Rect(40, 100, 180, 120), "This explains the answer.")]}
+        monkeypatch.setattr(layout, "scan_page", lambda page, mode: (None, None, groups if mode == 3 else {}))
+        result = layout.analyze_page(page, include_tables=False)
+    assert [text for _, text in result.lines] == ["This explains the answer."]
+
+
+def test_oversized_scanned_table_keeps_bounds_for_source_review():
+    from document_layout import raster_grids
+
+    cells = [(column, row, column + 1, row + 1) for column in range(13) for row in range(2)]
+    assert list(raster_grids(cells)) == [(pymupdf.Rect(0, 0, 13, 2), [])]
+
+
+@pytest.mark.parametrize("answer_lines,expected,crops", [
+    (["Q No. 1 | 2", "Answers: B | A"], ["b", "a"], False),
+    (["Questions: 1 2", "Answers: B"], [None, None], False),
+    (["Q.1. Ans: Option (B)", "Question 2: Correct Answer = A"], ["b", "a"], False),
+    (["1. Ans: B. Explanation: Yellow fruit.", "2. Answer: A; Explanation: Red fruit."], ["b", "a"], True),
+    (["Q1.", "Ans. - Option B", "Explanation: Yellow fruit.", "Q2.", "Correct Answer: A", "Explanation: Red fruit."], ["b", "a"], True),
+    (["An unreadable answer key"], [None, None], False),
+])
+def test_additional_answer_sheets(tmp_path, answer_lines, expected, crops):
+    paper, key = tmp_path / "paper.pdf", tmp_path / "key.pdf"
+    make_pdf(paper, ["Q.1. Which fruit is yellow?", "(a) Apple", "(b) Banana",
+                     "Question 2: Which fruit is red?", "(a) Apple", "(b) Banana"])
+    make_pdf(key, answer_lines)
+    stages = []
+    rows = extract(paper, None, tmp_path, stage=stages.append, answer_document=key)
+    assert [content["answer"] for _, _, content, _ in rows] == expected
+    assert all(bool(content.get("explanationCrops")) == crops for _, _, content, _ in rows)
+    assert all("Missing or conflicting official answer." in issues for _, _, content, issues in rows if not content["answer"])
+    assert "Reading detailed answers page 1 of 1" in stages
+    assert stages[-1] == "Saving extracted drafts"
+
+
+def test_scanned_page_split_into_image_strips(tmp_path):
+    source, paper, key = (tmp_path / name for name in ("source.pdf", "paper.pdf", "key.pdf"))
+    make_pdf(source, ["1. Which fruit is yellow?", "(a) Apple", "(b) Banana"])
+    with pymupdf.open(source) as doc, pymupdf.open() as wrapped:
+        page = wrapped.new_page(width=595, height=900)
+        page.insert_text((40, 30), "Official examination question paper for the annual practice session")
+        for top, bottom in [(0, 260), (260, 550), (550, 842)]:
+            region = pymupdf.Rect(0, top, 595, bottom)
+            pixels = doc[0].get_pixmap(dpi=180, clip=region)
+            page.insert_image(region + (0, 50, 0, 50), pixmap=pixels)
+        wrapped.save(paper)
+    make_pdf(key, ["1. B"])
+    [(_, _, content, issues)] = extract(paper, None, answer_document=key)
+    assert content["answer"] == "b"
+    assert [o["text"] for o in content["options"]] == ["Apple", "Banana"]
+    assert any("OCR" in issue for issue in issues)
+
+
+def test_repeated_number_keeps_other_questions_and_withholds_ambiguous_answers(tmp_path):
+    paper, answers = tmp_path / "paper.pdf", tmp_path / "answers.pdf"
+    make_pdf(paper, ["1. First prompt.", "(a) One", "(b) Two", "1. Next prompt.", "(a) A", "(b) B",
+                     "2. Last prompt.", "(a) Red", "(b) Blue"])
+    make_pdf(answers, ["1. A", "2. B"])
+    rows = extract(paper, None, answer_document=answers)
+    assert [number for number, *_ in rows] == [1, 2, 3]
+    assert [content["answer"] for _, _, content, _ in rows] == [None, None, "b"]
+    assert all(any("more than once" in flag for flag in row[3]) for row in rows[:2])
+
+
+def test_horizontal_key_cannot_be_overridden_by_conflicting_solution(tmp_path):
+    paper, key = tmp_path / "paper.pdf", tmp_path / "key.pdf"
+    make_pdf(paper, ["1. Choose a fruit.", "(a) Apple", "(b) Banana"])
+    make_pdf(key, ["Q No. 1", "Ans: A", "Q1. Answer: B. Explanation: The source asserts B."])
+    [(_, _, content, issues)] = extract(paper, None, answer_document=key)
+    assert content["answer"] is None
+    assert any("disagree" in issue for issue in issues)

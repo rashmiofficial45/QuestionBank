@@ -3,6 +3,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr t
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-COPY --chown=1000:1000 detailed_answers.py document_layout.py extract.py layout_cache.py main.py refresh_tables.py ./
+COPY --chown=1000:1000 diagnostics.py detailed_answers.py document_layout.py extract.py layout_cache.py main.py refresh_tables.py ./
 ENV PYTHONUNBUFFERED=1
 CMD ["python", "main.py"]
