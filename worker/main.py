@@ -71,10 +71,12 @@ def process(conn, job):
                 with source.open("rb") as handle:
                     fingerprints.update(hashlib.file_digest(handle, "sha256").digest())
         checkpoint = folder / "page-checkpoints" / fingerprints.hexdigest()
+        warnings = []
         items = extract(folder / "paper.pdf", key if key.is_file() else None, artifacts, stage,
                         explanation=explanation if explanation.is_file() else None,
                         detailed=detailed if detailed.is_file() else None,
-                        answer_document=answers if answers.is_file() else None, checkpoint=checkpoint)
+                        answer_document=answers if answers.is_file() else None, checkpoint=checkpoint,
+                        warn=warnings.append)
         source_error = next((issue for _, _, _, issues in items for issue in issues
                              if issue.startswith(("Question numbering and the answer key differ",
                                                   "The answer key booklet could not be matched"))), None)
@@ -85,6 +87,10 @@ def process(conn, job):
             """, (source_error, import_id, token)).fetchone()
             if not confirmed:
                 return
+            for warning in warnings:
+                conn.execute("""
+                    insert into editorial_events (import_id, type, detail) values (%s, 'Paper code warning', %s)
+                """, (import_id, warning))
             with conn.cursor() as cursor:
                 cursor.executemany("""
                     insert into question_drafts (import_id, number, page, content, original, issues)

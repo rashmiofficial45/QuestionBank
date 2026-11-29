@@ -63,6 +63,36 @@ test.describe("PDF paper publication", () => {
     await expect(page.getByRole("button", { name: "Publish 0 questions" })).toBeDisabled();
   });
 
+  for (const matchingNumbers of [true, false]) {
+    test(`processes different paper codes with ${matchingNumbers ? "matching" : "mismatched"} answer numbers`, async ({ page }) => {
+      await page.goto("/admin/imports/new");
+      await page.getByLabel("Paper title").fill(`Paper-code warning ${matchingNumbers} ${Date.now()}`);
+      await page.getByLabel("Subject").fill("General");
+      await page.getByLabel("Questions PDF", { exact: true }).setInputFiles(
+        textPdfFixture(["Test - PT - 01", ...questions], "questions.pdf"));
+      await page.getByLabel("Answers PDF", { exact: true }).setInputFiles(
+        textPdfFixture(["Test - PT", "- 02", "Answer Key", "1. B", "2. A", ...(matchingNumbers ? [] : ["3. A"])], "answers.pdf"));
+      await page.getByRole("button", { name: "Upload and process" }).click();
+      await expect(page.getByText(/2 extracted/)).toBeVisible({ timeout: 35_000 });
+      const warning = page.getByRole("status").filter({ hasText: "The paper codes differ." });
+      await expect(warning).toContainText("Question paper: 01. Answers PDF: 02.");
+      await expect(warning).toHaveCSS("color", "rgb(154, 52, 18)");
+      const importPath = new URL(page.url()).pathname;
+      await page.getByRole("link", { name: "History", exact: true }).click();
+      await expect(page.getByRole("table", { name: "Editorial activity" })).toContainText("Paper code warning");
+      await verifyDraft(page, importPath, 1);
+      await verifyDraft(page, importPath, 2);
+      await page.getByRole("link", { name: "Publish", exact: true }).click();
+      if (matchingNumbers) {
+        await page.getByRole("button", { name: "Publish 2 questions" }).click();
+        await expect(page.getByText("2 questions published to the student bank.", { exact: true })).toBeVisible();
+      } else {
+        await expect(page.getByRole("alert").filter({ hasText: "Question numbering and the answer key differ" })).toBeVisible();
+        await expect(page.getByRole("button", { name: "Publish 0 questions" })).toBeDisabled();
+      }
+    });
+  }
+
   test("publishes, unpublishes, republishes and deletes the whole paper draft", async ({ page, browser, baseURL }) => {
     const title = `Complete paper ${Date.now()}`;
     const url = await upload(page, title, ["1. B", "2. A"]);

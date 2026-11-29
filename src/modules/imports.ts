@@ -7,6 +7,8 @@ import { publicationIssues, questionSchema } from "@/lib/content";
 
 export { adminEnabled, requireAdmin } from "./editorial-auth";
 
+export const paperCodeMismatch = "The paper code on the detailed answer PDF differs from the question paper.";
+
 export const storageRoot = () => resolve(process.env.STORAGE_DIR ?? ".data");
 
 async function findSourcePDF(id: string, names: readonly string[]) {
@@ -95,6 +97,13 @@ export function getDrafts(id: string) {
 export function importActivity(importId: string) {
   return db.select().from(editorialEvents).where(eq(editorialEvents.importId, importId))
     .orderBy(desc(editorialEvents.createdAt), sql`(${editorialEvents.questionNumber} is null) desc`, desc(editorialEvents.id)).limit(100);
+}
+
+export async function getPaperCodeWarning(importId: string) {
+  const [event] = await db.select({ detail: editorialEvents.detail }).from(editorialEvents)
+    .where(and(eq(editorialEvents.importId, importId), eq(editorialEvents.type, "Paper code warning")))
+    .orderBy(desc(editorialEvents.createdAt)).limit(1);
+  return event?.detail;
 }
 
 export function versionHistory(questionId: string) {

@@ -34,7 +34,7 @@ export function ImportProcessingToast({ status, id }: { status: string; id: stri
     previous.current = { status, id };
     if (last.id !== id || !["queued", "processing"].includes(last.status)) return;
     if (status === "ready") toast.success("PDF processing complete", { description: "The drafts are ready for review." });
-    if (status === "failed") toast.error("PDF processing failed", { description: "See the import details for the reason." });
+    if (status === "failed") toast.error("PDF processing failed", { description: "Use Try Again on the import page to reuse the uploaded PDFs." });
   }, [status, id]);
   return null;
 }

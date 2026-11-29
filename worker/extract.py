@@ -22,7 +22,12 @@ OPTIONS_HEADING = re.compile(r"^(?:options|choices)\s*:?$", re.I)
 PASSAGE = re.compile(r"^(?:passage|comprehension)\s+(?:for questions|questions)\s+(\d{1,3})\s*[-–]\s*(\d{1,3})\s*:?\s*(.*)$", re.I)
 EXPLANATION = re.compile(r"^(?:Explanation\s+(\d{1,3})\s*:|(?:Question\s+)?(\d{1,3})[.)]\s+Explanation\s*:)\s*(.*)$", re.I)
 ANSWER_KEY_HEADING = re.compile(r"^answer\s+key\s*:?$", re.I)
-PAPER_CODE = re.compile(r"\bPT\s*[-–—]\s*(\d+)\b", re.I)
+PAPER_CODE = re.compile(
+    r"\b(?:PT(?:\s*[-–—_:]\s*|\s+)|(?:paper|test)\s+code\s*[:–—-]?\s*)"
+    r"([0-9](?:[ \t]*[0-9]){0,7})(?![ \t]*[0-9])\b",
+    re.I,
+)
+COVER_BODY = re.compile(r"^(?:instructions\b|(?:Q(?:uestion)?\s*)?\d{1,3}[.):](?:\s|\(|$))", re.I)
 STATEMENT = re.compile(
     r"^(?P<label>(?P<prefix>Statement[ \t]+)?(?:\((?P<wrapped>\d{1,2}|[IVX]+)\)|"
     r"(?P<bare>\d{1,2}|[IVX]+)[.):]))[ \t]+(?P<text>\S.*)$",
@@ -47,7 +52,8 @@ KEY_VALUE = re.compile(
 KEY_BOOLEAN = re.compile(r"(true|false)|\(\s*(true|false)\s*\)", re.I)
 MAX_PAGES = 100
 POLITY_TABLES = {6, 18, 23, 25, 27, 35, 39, 43, 47}
-POLITY_TABLES_BY_CODE = {"01": POLITY_TABLES, "02": {5, 13, 29, 34, 38}}
+POLITY_TABLES_BY_CODE = {"01": POLITY_TABLES, "02": {5, 13, 29, 34, 38}, "03": {6, 19, 28, 43, 47}}
+POLITY_PAGES_BY_CODE = {"01": 13, "02": 13, "03": 12}
 
 
 class Choice(BaseModel):
@@ -94,11 +100,11 @@ def column_margins(page, layout):
     return left, right
 
 
-def read_lines(doc, layouts, polity, stage, columns, checkpoint, *, vision=False):
+def read_lines(doc, layouts, polity, stage, columns, checkpoint, *, vision=False, skip_cover=False):
     for page, layout in enumerate(layouts, start=1):
         split = 300 if polity else 316 if vision else columns[page][1] - 8 if page in columns else None
         buckets = [[], []] if split is not None else [[]]
-        if (polity or vision) and page == 1:
+        if (polity or vision or skip_cover) and page == 1:
             continue
         lines = layout.lines
         vision_footer = min((box.y0 for box, text in lines if vision and box.y0 > 710 and (
@@ -424,7 +430,27 @@ def build_blocks(stem, layouts):
     return blocks
 
 
-def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lambda _: None, *, explanation: Path | None = None, detailed: Path | None = None, answer_document: Path | None = None, checkpoint: Path | None = None):
+def cover_code(layouts, pattern):
+    """Read an unambiguous code from either of the first two page headers."""
+    codes = {}
+    for layout in layouts[:2]:
+        header = []
+        for box, text in sorted(layout.lines, key=lambda pair: (round(pair[0].y0, 1), pair[0].x0))[:24]:
+            if COVER_BODY.match(text):
+                break
+            if header and box.y0 - header[-1][0].y1 > max(30, box.height * 2):
+                header.clear()
+            header.append((box, text))
+            nearby = "\n".join(line for _, line in header[-3:])
+            for match in pattern.finditer(nearby):
+                code = "".join(match[1].split())
+                codes.setdefault(int(code), code)
+    return next(iter(codes.values())) if len(codes) == 1 else None
+
+
+def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lambda _: None, *,
+            explanation: Path | None = None, detailed: Path | None = None, answer_document: Path | None = None,
+            checkpoint: Path | None = None, warn=lambda _: None):
     stage("Reading paper layout and answer key")
     detailed = answer_document or detailed
     with (open_paper(paper) as doc,
@@ -437,8 +463,11 @@ def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lam
         if key_start:
             layouts = layouts[:key_start]
         cover = " ".join(text for _, text in layouts[0].lines)
-        vision_code = VISION_TEST_CODE.search(cover) if "www.visionias.in" in cover.lower() else None
-        vision = bool(vision_code and "TEST BOOKLET" in cover.upper() and len(layouts) > 1
+        cover_title = cover.upper()
+        instructions_cover = ("DO NOT OPEN THIS TEST BOOKLET" in cover_title and
+                              bool(re.search(r"\bINSTRUCTIONS\b", cover_title)))
+        vision_code = cover_code(layouts[:1], VISION_TEST_CODE) if "www.visionias.in" in cover.lower() else None
+        vision = bool(vision_code and "TEST BOOKLET" in cover_title and len(layouts) > 1
                       and not any(page.scanned for page in layouts))
         if vision:
             # This booklet has a fixed two-column grid. Its full-width grid and watermark are not question tables.
@@ -451,10 +480,10 @@ def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lam
         if detailed_doc is not None:
             detailed_pages = read_layouts(detailed_doc, "detailed answers", stage, include_tables=False, checkpoint=checkpoint)
             pattern = VISION_TEST_CODE if vision_code else PAPER_CODE
-            paper_code = pattern.search(cover)
-            solution_code = pattern.search(" ".join(text for _, text in detailed_pages[0].lines)) if detailed_pages else None
-            if paper_code and solution_code and int(paper_code[1]) != int(solution_code[1]):
-                raise ValueError("The paper code on the detailed answer PDF differs from the question paper.")
+            paper_code = cover_code(layouts, pattern)
+            solution_code = cover_code(detailed_pages, pattern)
+            if paper_code and solution_code and int(paper_code) != int(solution_code):
+                warn(f"Question paper: {paper_code}. Answers PDF: {solution_code}.")
             detailed_layouts, detailed_solutions = read_detailed_answers(detailed_doc, detailed_pages, allow_key_only=answer_document is not None)
             if answer_document:
                 detailed_layouts = normalize_answer_rows(detailed_layouts)
@@ -468,14 +497,13 @@ def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lam
                 raise ValueError("For a combined PDF, place an Answer Key heading at the start of a separate page, or upload a separate answer key.")
             key_layouts = embedded_key
         masthead = " ".join(text for box, text in layouts[1].lines if box.y0 < 46 or box.y0 > 795) if len(layouts) > 1 else ""
-        # The first two Polity papers share the same cover and column margins.
-        # The known table inventory applies to each paper separately.
-        polity_code = re.search(r"\bpolity\s*[-–]\s*pt\s*[-–]\s*(0[12])\b", masthead, re.I)
+        # These Polity papers share the same cover and column margins.
+        polity_code = re.search(r"\bpolity\s*[-–]\s*pt\s*[-–]\s*(0[123])\b", masthead, re.I)
         polity = (
-            len(layouts) == 13
-            and "polity" in cover.lower()
+            polity_code is not None
+            and len(layouts) == POLITY_PAGES_BY_CODE[polity_code[1]]
+            and "POLITY" in cover_title
             and "vajiram" in masthead.lower()
-            and polity_code is not None
         )
         expected_tables = POLITY_TABLES_BY_CODE[polity_code[1]] if polity else set()
         paper_variants = booklet_labels(layouts)
@@ -503,7 +531,8 @@ def extract(paper: Path, key: Path | None, output: Path | None = None, stage=lam
             page.number + 1: margins for page, layout in zip(doc, layouts)
             if (margins := column_margins(page, layout))
         }
-        lines = list(read_lines(doc, layouts, polity, stage, columns, checkpoint, vision=vision))
+        lines = list(read_lines(doc, layouts, polity, stage, columns, checkpoint, vision=vision,
+                                skip_cover=instructions_cover and len(layouts) > 1))
         if not lines:
             raise ValueError("No legible question text was recognized in this PDF.")
         if len(lines) > 25000:

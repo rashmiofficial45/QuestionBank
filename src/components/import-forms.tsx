@@ -1,10 +1,11 @@
 "use client";
 
 import { useActionState, useEffect, useMemo, useRef, useState } from "react";
+import { useFormStatus } from "react-dom";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { useActionToast } from "@/components/action-notifications";
-import { ArrowDown, ArrowUp, FileText, FileUp, Plus, Save, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, FileText, FileUp, Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
 import { saveDraft, uploadPapers } from "@/app/admin/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -415,6 +416,13 @@ export function EditForm({ content, importId, id, issues, generation, classifica
     <div><Button type="submit" disabled={pending}><Save size={16} />{pending ? "Saving…" : "Save draft"}</Button></div>
     <button ref={autoButton} name="save-mode" value="automatic" type="submit" hidden tabIndex={-1} />
   </form>;
+}
+
+export function RetryImportButton() {
+  const { pending } = useFormStatus();
+  return <Button type="submit" disabled={pending}>
+    <RefreshCw aria-hidden="true" />{pending ? "Queuing retry…" : "Try Again"}
+  </Button>;
 }
 
 export function RefreshImport() {

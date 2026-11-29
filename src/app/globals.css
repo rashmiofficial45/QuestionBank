@@ -202,6 +202,8 @@ h2 { font-size: 20px; font-weight: 665; letter-spacing: -.035em; }
 .field textarea { resize: vertical; }
 .field-grid { display: grid; gap: 13px; grid-template-columns: 1fr 1fr; }
 .notice { margin: 9px 0 14px; padding: 11px 13px; border-radius: 8px; background: var(--tint); color: var(--accent); }
+.notice-warning { border: 1px solid #fb923c; background: #fff7ed; color: #9a3412; }
+:root[data-theme="dark"] .notice-warning { border-color: #c2410c; background: #26150c; color: #fdba74; }
 .admin-section { margin-top: 16px; }
 .import-results .section-heading { align-items: flex-start; }
 .import-export, .admin-source-links { display: flex; flex-wrap: wrap; gap: 8px 14px; }

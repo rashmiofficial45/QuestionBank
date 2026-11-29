@@ -1,5 +1,5 @@
 import { requireAdmin } from "@/modules/editorial-auth";
-import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Eye, FileScan, FileText, History, Pencil, RefreshCw, Send } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Eye, FileScan, FileText, History, Pencil, Send, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { z } from "zod";
@@ -11,7 +11,7 @@ import { UnpublishPaper } from "@/components/unpublish-paper";
 import { SourcePdf } from "@/components/source-pdf";
 import { OptionContent } from "@/components/option-content";
 import { QuestionContent } from "@/components/question-content";
-import { EditForm, RefreshImport } from "@/components/import-forms";
+import { EditForm, RefreshImport, RetryImportButton } from "@/components/import-forms";
 import { ImportStatus } from "@/components/import-list";
 import { ImportProcessingToast, RouteToast } from "@/components/action-notifications";
 import { choiceIds } from "@/lib/choice-selection";
@@ -20,7 +20,7 @@ import { isWritten } from "@/lib/written-answer";
 import { rankedLabels } from "@/components/ranked-fields";
 import { displayText } from "@/modules/study";
 import { getTaxonomy } from "@/modules/editorial-settings";
-import { draftPublicationIssues, explanationPDF, getDrafts, getImport, isPDFImport, paperPublicationBlocker } from "@/modules/imports";
+import { draftPublicationIssues, explanationPDF, getDrafts, getImport, getPaperCodeWarning, isPDFImport, paperCodeMismatch, paperPublicationBlocker } from "@/modules/imports";
 import { publishImport, retryImport } from "../../actions";
 
 export const dynamic = "force-dynamic";
@@ -33,7 +33,11 @@ export default async function ImportDetails({ params, searchParams }: { params: 
   const paper = await getImport(id);
   if (!paper) notFound();
   const pdf = isPDFImport(paper);
-  const [explanationSource, rows] = await Promise.all([explanationPDF(id), paper.status === "ready" ? getDrafts(id) : []]);
+  const [explanationSource, rows, paperCodeWarning] = await Promise.all([
+    explanationPDF(id),
+    paper.status === "ready" ? getDrafts(id) : [],
+    paper.status === "ready" && pdf ? getPaperCodeWarning(id) : undefined,
+  ]);
   const checked = rows.map((draft) => ({ ...draft, blockers: draftPublicationIssues(draft) }));
   const selectedIndex = Math.max(0, checked.findIndex((draft) => String(draft.number) === query.q));
   const selected = checked[selectedIndex];
@@ -66,7 +70,14 @@ export default async function ImportDetails({ params, searchParams }: { params: 
           <DeleteImport id={id} title={paper.title} historyRetained={previouslyPublished} />}
       </div>
     </div>
-    {paper.status !== "ready" ? <section className="panel bank-panel" aria-live="polite"><h2>{paper.stage}</h2>{paper.error && <p className="form-error">{paper.error}</p>}{paper.status === "failed" && <form className="form-actions" action={retryImport.bind(null, id)}><Button type="submit" variant="outline"><RefreshCw />Retry import</Button></form>}{["queued", "processing"].includes(paper.status) && <RefreshImport />}
+    {paper.status !== "ready" ? <section className="panel bank-panel" aria-live="polite">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2>{paper.stage}</h2>
+        {paper.status === "failed" && <form action={retryImport.bind(null, id)}><RetryImportButton /></form>}
+      </div>
+      {paper.status === "failed" && <p className="mt-2 text-sm text-muted-foreground">Try Again processes the PDFs you already uploaded.</p>}
+      {paper.error && paper.error !== paperCodeMismatch && <p className="form-error">{paper.error}</p>}
+      {["queued", "processing"].includes(paper.status) && <RefreshImport />}
         <Link className="text-link mt-3" href={mode === "history" ? base : `${base}?mode=history`}>{mode === "history" ? "Hide activity" : "View editorial activity"}</Link>
       </section> : <>
       <section className="panel bank-panel import-results">
@@ -81,6 +92,10 @@ export default async function ImportDetails({ params, searchParams }: { params: 
             <Button size="sm" variant="outline" asChild><a href={`/api/v1/admin/imports/${id}/export?format=json`}>Export JSON</a></Button>
           </div>
         </div>
+        {paperCodeWarning && <div role="status" className="notice notice-warning flex items-start gap-2">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <p><strong>The paper codes differ.</strong> {paperCodeWarning} Review the extracted answers before publishing.</p>
+        </div>}
         {needsOcrReview && <div className="admin-ocr-notice"><FileScan size={19} aria-hidden="true" /><div><strong>OCR verification required</strong><p>Compare flagged drafts with the original PDF. In Edit, confirm verification before publishing.</p></div></div>}
         {pdf && previouslyPublished && !published && <p className="notice" role="status">Paper unpublished. The editable draft is available.</p>}
         {!!published && typeof query.published === "string" && /^\d+$/.test(query.published) && <p className="notice" role="status">{query.published === "0" ? "No new questions were published." : `${query.published} ${query.published === "1" ? "question" : "questions"} published to the student bank.`}</p>}

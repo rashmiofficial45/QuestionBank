@@ -4,7 +4,7 @@ from pathlib import Path
 import pymupdf
 import pytest
 
-from extract import POLITY_TABLES, extract
+from extract import PAPER_CODE, POLITY_TABLES, cover_code, extract, read_layouts
 from document_layout import Layout
 
 POLITY_ANSWERS = "BDDCA ADAAB BBCDB AADDA DBADC BDADB ACBCB CABAA BBDCA ACCAA".replace(" ", "").lower()
@@ -29,13 +29,44 @@ def test_detailed_pdf_conflict_requires_editorial_verification(tmp_path):
     assert (tmp_path / content["explanationCrops"][0]["file"]).is_file()
 
 
-def test_detailed_pdf_rejects_a_different_paper_code(tmp_path):
+@pytest.mark.parametrize("answer_header,expected_warning", [
+    (["Test - PT - 02"], "Question paper: 01. Answers PDF: 02."),
+    (["Test - PT", "- 02"], "Question paper: 01. Answers PDF: 02."),
+    (["Test - PT - 0 2"], "Question paper: 01. Answers PDF: 02."),
+    (["Paper Code:", "1"], None),
+    (["Test - PT - 01", "Test - PT - 02"], None),
+    ([], None),
+])
+def test_detailed_pdf_reports_different_codes_without_blocking_extraction(tmp_path, answer_header, expected_warning):
     paper = tmp_path / "paper.pdf"
     detailed = tmp_path / "detailed.pdf"
     make_pdf(paper, ["Test - PT - 01", "1. Which option is correct?", "(a) One", "(b) Two"])
-    make_pdf(detailed, ["Test - PT - 02", "Answer Key", "1. A", "Q1.", "Answer: A", "Explanation: One."])
-    with pytest.raises(ValueError, match="paper code"):
-        extract(paper, None, detailed=detailed)
+    make_pdf(detailed, [*answer_header, "Answer Key", "1. A", "Q1.", "Answer: A", "Explanation: One."])
+    warnings = []
+    [(_, _, content, issues)] = extract(paper, None, tmp_path, answer_document=detailed, warn=warnings.append)
+    assert warnings == ([expected_warning] if expected_warning else [])
+    assert content["answer"] == "a"
+    assert issues == ["Layout has no verified profile. Compare the draft with the source before publishing."]
+    assert (tmp_path / content["explanationCrops"][0]["file"]).is_file()
+
+
+def test_numbered_booklet_instructions_are_not_parsed_as_questions(tmp_path):
+    paper = tmp_path / "paper.pdf"
+    answers = tmp_path / "answers.pdf"
+    with pymupdf.open() as doc:
+        for lines in [
+            ["DO NOT OPEN THIS TEST BOOKLET", "Test - Polity - PT - 03", "INSTRUCTIONS", "1. Use a pencil."],
+            ["1. Which number is even?", "(a) One", "(b) Two"],
+        ]:
+            page = doc.new_page()
+            for index, line in enumerate(lines):
+                page.insert_text((40, 50 + index * 20), line)
+        doc.save(paper)
+    make_pdf(answers, ["Test - Polity - PT", "- 03", "Answer Key", "1. B"])
+    warnings = []
+    [(number, page, content, _)] = extract(paper, None, answer_document=answers, warn=warnings.append)
+    assert (number, page, content["answer"]) == (1, 2, "b")
+    assert not warnings
 
 
 @pytest.mark.parametrize("standalone_key,expected", [(None, "b"), ("B", "b"), ("A", None)])
@@ -354,6 +385,25 @@ def test_actual_polity_pt2_skips_the_numbered_cover_and_preserves_questions(tmp_
     assert {number for number, _, content, _ in items if any(block["type"] == "table" for block in content["blocks"])} == {5, 13, 29, 34, 38}
     assert all(content.get("explanationCrops") for _, _, content, _ in items)
     assert sum(len(content["explanationCrops"]) for _, _, content, _ in items) == 72
+
+
+def test_actual_polity_pt3_maps_answers_and_explanations(tmp_path):
+    fixture_dir = os.getenv("POLITY_PT3_FIXTURE_DIR")
+    if not fixture_dir:
+        pytest.skip("Set POLITY_PT3_FIXTURE_DIR to the PT-03 PDF directory.")
+    directory = Path(fixture_dir)
+    warnings = []
+    paper = directory / "CAMP27_PT_3_QP.pdf"
+    answers = directory / "CAMP27_PT_3_EXP.pdf"
+    for path in (paper, answers):
+        with pymupdf.open(path) as doc:
+            assert cover_code(read_layouts(doc[:1], "cover", lambda _: None, include_tables=False), PAPER_CODE) == "03"
+    items = extract(paper, None, tmp_path, answer_document=answers, warn=warnings.append)
+    assert not warnings
+    assert [number for number, _, _, _ in items] == list(range(1, 51))
+    assert "".join(content["answer"] for _, _, content, _ in items) == "bdcbabbcccacbbdbdbbacaadcadbbbdaadacdcdacabdacaaab"
+    assert all(not issues and content["explanationCrops"] for _, _, content, issues in items)
+    assert {number for number, _, content, _ in items if any(block["type"] == "table" for block in content["blocks"])} == {6, 19, 28, 43, 47}
 
 
 def test_actual_polity_paper_and_key(tmp_path):
