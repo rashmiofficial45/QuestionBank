@@ -1,6 +1,13 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { join } from "node:path";
 import { polityDetailedPaper, textPdfFixture } from "./detailed-fixture";
+
+async function openExplanation(question: Locator) {
+  const summary = question.locator("details > summary").filter({ hasText: "Detailed explanation" });
+  await expect(summary).toBeVisible();
+  await expect(question.locator("details[open] > summary").filter({ hasText: "Detailed explanation" })).toHaveCount(0);
+  await summary.click();
+}
 
 for (const withExplanation of [false, true]) {
   test(`imports an answer PDF ${withExplanation ? "with a separate explanation section" : "containing only the key"}`, async ({ page }) => {
@@ -35,7 +42,8 @@ for (const withExplanation of [false, true]) {
     await question.getByRole("button", { name: "B. Two", exact: true }).click();
     await expect(question.getByRole("alert")).toContainText("Correct answer");
     if (withExplanation) {
-      const crop = page.locator("details[open]").getByRole("img", { name: /Original detailed explanation/ });
+      await openExplanation(question);
+      const crop = question.locator("details[open]").getByRole("img", { name: /Original detailed explanation/ });
       await crop.scrollIntoViewIfNeeded();
       await expect.poll(() => crop.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(200);
     } else {
@@ -64,12 +72,14 @@ test("imports a Vision booklet with inline answers and shows the original explan
   await expect(third.getByText("Detailed explanation", { exact: true })).toHaveCount(0);
   await third.getByRole("button", { name: /^A\./ }).click();
   await expect(third.getByRole("alert")).toContainText("Incorrect answer");
+  await openExplanation(third);
   const continuation = third.locator("details[open]").getByRole("img", { name: "Original detailed explanation, PDF page 2" });
   await continuation.scrollIntoViewIfNeeded();
   await expect.poll(() => continuation.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(200);
   await third.getByRole("button", { name: "Try again" }).click();
   await third.getByRole("button", { name: /^C\./ }).click();
   await expect(third.getByRole("alert")).toContainText("Correct answer");
+  await openExplanation(third);
   await expect(continuation).toBeVisible();
 });
 
@@ -101,7 +111,7 @@ test("publishes the combined Polity answer PDF and reveals original explanations
   expect((await page.request.get(image)).status()).toBe(404);
   await first.getByRole("button", { name: "A. Article 1", exact: true }).click();
   await expect(first.getByRole("alert")).toContainText("Incorrect answer");
-  await expect(first.locator("details[open] > summary")).toHaveText("Detailed explanation");
+  await openExplanation(first);
   for (const pageNumber of [2, 3]) {
     const crop = first.getByRole("img", { name: `Original detailed explanation, PDF page ${pageNumber}` });
     await crop.scrollIntoViewIfNeeded();
@@ -111,6 +121,7 @@ test("publishes the combined Polity answer PDF and reveals original explanations
   await first.getByRole("button", { name: "Try again" }).click();
   await first.getByRole("button", { name: "B. Article 2", exact: true }).click();
   await expect(first.getByRole("alert")).toContainText("Correct answer");
+  await openExplanation(first);
   const correctCrop = first.locator("details[open]").getByRole("img", { name: "Original detailed explanation, PDF page 2" });
   await correctCrop.scrollIntoViewIfNeeded();
   await expect.poll(() => correctCrop.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(200);

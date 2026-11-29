@@ -15,7 +15,7 @@ export async function submitAnswer(questionId: string, revision: number, mode: "
   if (!z.uuid().safeParse(questionId).success || !values.length || !z.number().int().positive().safeParse(revision).success || (mode !== "practice" && mode !== "bank")) return { error: "Choose an answer before checking." };
   const [question] = await db.select({ content: questionVersions.content }).from(questionVersions)
     .innerJoin(questions, eq(questionVersions.questionId, questions.id))
-    .where(and(eq(questions.id, questionId), eq(questionVersions.revision, revision), activeQuestion));
+    .where(and(eq(questions.id, questionId), eq(questionVersions.revision, revision), eq(questions.revision, revision), activeQuestion));
   if (!question) return { error: "This option is unavailable. Reload the question and try again." };
   const { result, attempt } = checkSubmission(question.content, values);
   if (attempt) {
@@ -41,10 +41,19 @@ export async function markRevision(questionId: string, marked: boolean) {
 }
 
 export async function setBookmark(questionId: string, selected: boolean) {
-  if (!z.uuid().safeParse(questionId).success) return false;
-  const profileId = (await getProfile(true))!;
-  if (selected) await db.insert(bookmarks).values({ profileId, questionId }).onConflictDoNothing();
-  else await db.delete(bookmarks).where(and(eq(bookmarks.profileId, profileId), eq(bookmarks.questionId, questionId)));
+  if (!z.uuid().safeParse(questionId).success || typeof selected !== "boolean") return false;
+  const profileId = await getProfile(selected);
+  if (!profileId) return false;
+  if (selected) {
+    const saved = await db.transaction(async (tx) => {
+      const [question] = await tx.select({ id: questions.id }).from(questions)
+        .where(eq(questions.id, questionId)).for("key share");
+      if (!question) return false;
+      await tx.insert(bookmarks).values({ profileId, questionId }).onConflictDoNothing();
+      return true;
+    });
+    if (!saved) return false;
+  } else await db.delete(bookmarks).where(and(eq(bookmarks.profileId, profileId), eq(bookmarks.questionId, questionId)));
   revalidatePath("/bookmarks");
   revalidatePath("/", "layout");
   return true;

@@ -27,7 +27,7 @@ export function AnswerForm(props: Props) {
   return <AnswerRound key={round} {...props} retry={() => setRound(round + 1)} />;
 }
 
-function RankedRound({ id, revision, mode = "bank", options, prompts, retry, next, drillId, initialResult, importId, testSessionId }: Props & { retry: () => void }) {
+function RankedRound({ id, inline, revision, mode = "bank", options, prompts, retry, next, drillId, initialResult, importId, testSessionId }: Props & { retry: () => void }) {
   const [result, action, pending] = useActionState(drillId ? answerDrill.bind(null, drillId, id) : submitAnswer.bind(null, id, revision, mode), initialResult ?? {});
   useActionToast(result, undefined, "The response could not be checked");
   return <form action={action} className="answer-form grid gap-3">
@@ -41,14 +41,14 @@ function RankedRound({ id, revision, mode = "bank", options, prompts, retry, nex
         <AlertTitle>{result.correct === undefined ? "Reference answer" : result.correct ? "Correct answer" : "Incorrect answer"}</AlertTitle>
         <AlertDescription className="whitespace-pre-wrap">{rankedLabels(options, choiceIds(result.answer), prompts)}</AlertDescription>
       </Alert>
-      <DetailedExplanation text={result.explanation} crops={result.explanationCrops} importId={importId} sessionId={testSessionId} open />
+      <DetailedExplanation text={result.explanation} crops={result.explanationCrops} importId={importId} sessionId={testSessionId} open={!inline} />
       <div className="form-actions">{!drillId && <Button type="button" variant="outline" onClick={retry}>Try again</Button>}
         {next && <Button asChild><Link href={next} scroll={false}>Next question <ArrowRight /></Link></Button>}</div>
     </> : <Button type="submit" disabled={pending} className="justify-self-start">Check answer</Button>}
   </form>;
 }
 
-function WrittenRound({ id, revision, interaction, mode = "bank", retry, next, drillId, initialResult, importId, testSessionId }: Props & { interaction: WrittenInteraction; retry: () => void }) {
+function WrittenRound({ id, inline, revision, interaction, mode = "bank", retry, next, drillId, initialResult, importId, testSessionId }: Props & { interaction: WrittenInteraction; retry: () => void }) {
   const [ready, setReady] = useState(false);
   useEffect(() => setReady(true), []);
   const [response, setResponse] = useState(typeof initialResult?.selected === "string" ? initialResult.selected : "");
@@ -72,7 +72,7 @@ function WrittenRound({ id, revision, interaction, mode = "bank", retry, next, d
         <AlertDescription className="whitespace-pre-wrap">{result.answer}</AlertDescription>
       </Alert>
       {descriptive && <p className="text-sm text-muted-foreground">Compare your response with the reference answer.</p>}
-      <DetailedExplanation text={result.explanation} crops={result.explanationCrops} importId={importId} sessionId={testSessionId} open />
+      <DetailedExplanation text={result.explanation} crops={result.explanationCrops} importId={importId} sessionId={testSessionId} open={!inline} />
       <div className="form-actions">{!drillId && <Button type="button" variant="outline" onClick={retry}>Try again</Button>}
         {next && <Button asChild><Link href={next} scroll={false}>Next question <ArrowRight /></Link></Button>}</div>
     </> : <Button type="submit" disabled={!ready || pending || !response.trim()} className="justify-self-start">{descriptive ? "Reveal reference answer" : "Check answer"}</Button>}
@@ -118,7 +118,7 @@ function AnswerRound({ id, importId, testSessionId, revision, options, interacti
         <AlertTitle>{result.correct === undefined ? "Reference answer" : result.correct ? "Correct answer" : "Incorrect answer"}</AlertTitle>
         <AlertDescription>{answers.length === 1 ? "Correct option: " : "Correct options: "}{answers.map((answer) => `${answer.label}. ${answer.text}`).join("; ")}</AlertDescription>
       </Alert>}
-      {graded && <DetailedExplanation text={result.explanation} crops={result.explanationCrops} importId={importId} sessionId={testSessionId} open />}
+      {graded && <DetailedExplanation text={result.explanation} crops={result.explanationCrops} importId={importId} sessionId={testSessionId} open={!inline} />}
     </div>
     {immediate && !graded && <p className="mt-2 text-xs text-muted-foreground">Choose an option to check your answer.</p>}
     {(!immediate || graded) && <div className="form-actions">
